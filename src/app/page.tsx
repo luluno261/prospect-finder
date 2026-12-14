@@ -72,14 +72,10 @@ function Spinner({ className }: { className?: string }) {
 export default function Home() {
   const [mode, setMode] = useState<"cible" | "libre">("cible");
   const [metierId, setMetierId] = useState<string | null>(null);
-  const [target, setTarget] = useState(() =>
-    typeof window !== "undefined" ? localStorage.getItem("pf_target") ?? "" : ""
-  );
+  const [target, setTarget] = useState("");
   const [city, setCity] = useState("");
   const [query, setQuery] = useState("");
-  const [offer, setOffer] = useState(() =>
-    typeof window !== "undefined" ? localStorage.getItem("pf_offer") ?? "" : ""
-  );
+  const [offer, setOffer] = useState("");
   const [limit, setLimit] = useState(10);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
@@ -145,13 +141,25 @@ export default function Home() {
     }
   }
 
-  useEffect(() => {
-    localStorage.setItem("pf_offer", offer);
-  }, [offer]);
+  const [profileLoaded, setProfileLoaded] = useState(false);
 
   useEffect(() => {
-    localStorage.setItem("pf_target", target);
-  }, [target]);
+    const savedOffer = localStorage.getItem("pf_offer");
+    const savedTarget = localStorage.getItem("pf_target");
+    Promise.resolve().then(() => {
+      if (savedOffer !== null) setOffer(savedOffer);
+      if (savedTarget !== null) setTarget(savedTarget);
+      setProfileLoaded(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (profileLoaded) localStorage.setItem("pf_offer", offer);
+  }, [offer, profileLoaded]);
+
+  useEffect(() => {
+    if (profileLoaded) localStorage.setItem("pf_target", target);
+  }, [target, profileLoaded]);
 
   useEffect(() => {
     fetch("/api/prospects")
