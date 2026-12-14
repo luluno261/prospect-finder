@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { searchSites } from "@/lib/firecrawl";
 import { buildQueries, getMetier } from "@/lib/metiers";
+import { generateQueries } from "@/lib/query-gen";
 import { domainFromUrl } from "@/lib/firecrawl";
 
 export const maxDuration = 120;
@@ -15,7 +16,7 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: { metierId?: string; city?: string; cities?: string[]; query?: string; limit?: number };
+  let body: { metierId?: string; target?: string; city?: string; cities?: string[]; query?: string; limit?: number };
   try {
     body = await request.json();
   } catch {
@@ -23,6 +24,9 @@ export async function POST(request: Request) {
   }
 
   const limit = Math.min(Math.max(Number(body.limit) || 10, 1), 20);
+  const cities = [...new Set((body.cities ?? []).map((c) => c.trim()).filter(Boolean))].slice(0, MAX_CITIES);
+  const singleCity = body.city?.trim() || cities[0] || "";
+  const cityList = cities.length > 0 ? cities : singleCity ? [singleCity] : [];
 
   let queries: string[];
   if (body.metierId) {
@@ -30,18 +34,29 @@ export async function POST(request: Request) {
     if (!metier) {
       return NextResponse.json({ error: "Métier inconnu." }, { status: 400 });
     }
-    const cities = [...new Set((body.cities ?? []).map((c) => c.trim()).filter(Boolean))].slice(0, MAX_CITIES);
-    const singleCity = body.city?.trim() || cities[0] || "";
-    if (!singleCity) {
+    if (cityList.length === 0) {
       return NextResponse.json({ error: "Indiquez au moins une ville ou zone." }, { status: 400 });
     }
-    const cityList = cities.length > 0 ? cities : [singleCity];
     queries = cityList.flatMap((city) => buildQueries(metier, city, cityList.length > 1 ? 1 : 2));
+  } else if ((body.target ?? "").trim()) {
+    const target = (body.target ?? "").trim();
+    const generated = await generateQueries(target, cityList);
+    if (generated) {
+      queries = generated.flatMap((q) =>
+        cityList.length > 0
+          ? cityList.map((city) => q.replace(/\{ville\}/g, city))
+          : [q]
+      );
+    } else if (cityList.length > 0) {
+      queries = cityList.flatMap((city) => [`${target} ${city}`, `${target} site officiel ${city}`]);
+    } else {
+      queries = [target, `${target} site officiel`];
+    }
   } else {
     const query = (body.query ?? "").trim();
     if (!query) {
       return NextResponse.json(
-        { error: "Choisissez un métier ou saisissez une recherche libre." },
+        { error: "Décrivez votre cible ou saisissez une recherche libre." },
         { status: 400 }
       );
     }

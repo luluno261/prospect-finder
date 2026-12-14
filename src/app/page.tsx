@@ -43,12 +43,30 @@ function relanceInfo(p: Prospect): { label: string; urgent: boolean } | null {
   return null;
 }
 
+type AuditKey = "audit" | "social" | "ads";
+
+function auditPriority(offer: string): AuditKey[] {
+  const o = offer.toLowerCase();
+  if (/(réseau|reseau|social|community|commun|instagram|facebook|contenu|moderat)/.test(o)) {
+    return ["social", "audit", "ads"];
+  }
+  if (/(pub|publicité|publicite|ads|trafic|traffic|campagne|seo|referencement)/.test(o)) {
+    return ["ads", "audit", "social"];
+  }
+  return ["audit", "social", "ads"];
+}
+
 export default function Home() {
-  const [mode, setMode] = useState<"metier" | "libre">("metier");
-  const [metierId, setMetierId] = useState(METIERS[0]?.id ?? "");
+  const [mode, setMode] = useState<"cible" | "libre">("cible");
+  const [metierId, setMetierId] = useState<string | null>(null);
+  const [target, setTarget] = useState(() =>
+    typeof window !== "undefined" ? localStorage.getItem("pf_target") ?? "" : ""
+  );
   const [city, setCity] = useState("");
   const [query, setQuery] = useState("");
-  const [offer, setOffer] = useState("");
+  const [offer, setOffer] = useState(() =>
+    typeof window !== "undefined" ? localStorage.getItem("pf_offer") ?? "" : ""
+  );
   const [limit, setLimit] = useState(10);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
@@ -115,6 +133,14 @@ export default function Home() {
   }
 
   useEffect(() => {
+    localStorage.setItem("pf_offer", offer);
+  }, [offer]);
+
+  useEffect(() => {
+    localStorage.setItem("pf_target", target);
+  }, [target]);
+
+  useEffect(() => {
     fetch("/api/prospects")
       .then((res) => (res.ok ? res.json() : { prospects: [] }))
       .then((data) => setProspects(data.prospects));
@@ -134,7 +160,7 @@ export default function Home() {
 
   async function runSearch(e: React.FormEvent) {
     e.preventDefault();
-    const hasInput = mode === "metier" ? Boolean(metierId) : Boolean(query.trim());
+    const hasInput = mode === "cible" ? Boolean(target.trim() || metierId) : Boolean(query.trim());
     if (!hasInput || running) return;
     setRunning(true);
     setError(null);
@@ -147,7 +173,9 @@ export default function Home() {
         .filter(Boolean)
         .slice(0, 3);
       const payload =
-        mode === "metier" ? { metierId, cities, city, limit, offer } : { query, limit, offer };
+        mode === "cible"
+          ? { target, metierId: metierId ?? undefined, cities, city, limit, offer }
+          : { query, limit, offer };
       const searchRes = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -310,7 +338,8 @@ export default function Home() {
     return { total: prospects.length, withEmail, opportunities, socialOpps, adsOpps, relances, avg };
   }, [prospects]);
 
-  const selectedMetier = METIERS.find((m) => m.id === metierId);
+  const selectedMetier = metierId ? METIERS.find((m) => m.id === metierId) : undefined;
+  const auditOrder = auditPriority(offer);
 
   function copyPitch(pitch: string) {
     copyText(pitch, "pitch");
@@ -332,14 +361,14 @@ export default function Home() {
         <div className="mb-4 flex gap-2">
           <button
             type="button"
-            onClick={() => setMode("metier")}
+            onClick={() => setMode("cible")}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-              mode === "metier"
+              mode === "cible"
                 ? "bg-blue-600 text-white"
                 : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
             }`}
           >
-            Par métier
+            Ma cible
           </button>
           <button
             type="button"
@@ -354,30 +383,51 @@ export default function Home() {
           </button>
         </div>
 
-        {mode === "metier" ? (
+        {mode === "cible" ? (
           <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
             <div className="space-y-4">
               <div>
-                <label className="mb-2 block text-sm font-medium">Quel métier visez-vous ?</label>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                <label htmlFor="target" className="mb-1 block text-sm font-medium">
+                  Quelles entreprises voulez-vous cibler ?
+                </label>
+                <input
+                  id="target"
+                  value={target}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setTarget(v);
+                    setMetierId(METIERS.find((m) => m.label.toLowerCase() === v.trim().toLowerCase())?.id ?? null);
+                  }}
+                  placeholder="Décrivez librement vos cibles : ex. restaurants, cliniques dentaires, PME industrielles, boutiques e-commerce de mode..."
+                  className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+                  disabled={running}
+                />
+                <div className="mt-2 flex flex-wrap gap-1.5">
                   {METIERS.map((m) => (
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setMetierId(m.id)}
+                      onClick={() => {
+                        setTarget(m.label);
+                        setMetierId(m.id);
+                      }}
                       disabled={running}
                       title={m.description}
-                      className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
+                      className={`rounded-full border px-2.5 py-1 text-xs transition ${
                         metierId === m.id
                           ? "border-blue-600 bg-blue-50 font-medium dark:bg-blue-950"
                           : "border-zinc-200 hover:border-blue-300 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
                       } ${running ? "cursor-not-allowed opacity-60" : ""}`}
                     >
-                      <span className="mr-1.5">{m.emoji}</span>
+                      <span className="mr-1">{m.emoji}</span>
                       {m.label}
                     </button>
                   ))}
                 </div>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Décrivez vos cibles avec vos mots : l&apos;app génère les requêtes de recherche les plus efficaces
+                  (par IA si votre clé Mistral est configurée, sinon avec des variantes automatiques).
+                </p>
               </div>
               <div>
                 <label htmlFor="city" className="mb-1 block text-sm font-medium">
@@ -414,7 +464,7 @@ export default function Home() {
               </div>
               <button
                 type="submit"
-                disabled={running || !metierId}
+                disabled={running || (!target.trim() && !metierId)}
                 className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {running ? "Recherche..." : "Trouver des prospects"}
@@ -467,7 +517,7 @@ export default function Home() {
 
         <div className="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800">
           <label htmlFor="offer" className="mb-1 block text-sm font-medium">
-            Votre offre <span className="font-normal text-zinc-500">(pour le score et l&apos;accroche personnalisée)</span>
+            Votre offre <span className="font-normal text-zinc-500">(votre métier : pilote le score, les accroches et l&apos;audit prioritaire)</span>
           </label>
           <input
             id="offer"
@@ -502,11 +552,11 @@ export default function Home() {
           </p>
         )}
 
-        {mode === "metier" && selectedMetier && !running && (
+        {mode === "cible" && !running && (
           <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-            Recherche intelligente : la requête « {selectedMetier.label.toLowerCase()} » est déclinée en{" "}
-            {selectedMetier.queryTemplates.length} variantes ciblées, et chaque site est audité
-            (design daté, SEO, responsive, sécurité...).
+            {selectedMetier
+              ? `Cible prédéfinie « ${selectedMetier.label} » : requêtes spécialisées + audit orienté ${selectedMetier.auditFocus.slice(0, 2).join(" et ")}.`
+              : "Cible personnalisée : chaque site trouvé est audité (site web, réseaux sociaux, publicité) et l'audit le plus pertinent pour votre offre est mis en avant."}
           </p>
         )}
       </form>
@@ -574,7 +624,42 @@ export default function Home() {
             </thead>
             <tbody>
               {filtered.map((p) => {
-                const opportunity = p.audit_score !== null && p.audit_score < 55;
+                const badgeList: {
+                  key: AuditKey;
+                  label: string;
+                  score: number | null;
+                  issues: string[];
+                  opp: boolean;
+                  oppTitle: string;
+                }[] = [
+                  {
+                    key: "audit",
+                    label: p.audit_score !== null ? `Site ${p.audit_score}/100` : "Site non audité",
+                    score: p.audit_score,
+                    issues: p.audit_issues,
+                    opp: p.audit_score !== null && p.audit_score < 55,
+                    oppTitle: "Site à retravailler : bonne opportunité",
+                  },
+                  {
+                    key: "social",
+                    label: p.social_score !== null ? `Social ${p.social_score}/100` : "Social non audité",
+                    score: p.social_score,
+                    issues: p.social_issues,
+                    opp: p.social_score !== null && p.social_score < 40,
+                    oppTitle: "Peu ou pas de réseaux sociaux : opportunité community management",
+                  },
+                  {
+                    key: "ads",
+                    label: p.ads_score !== null ? `Pub ${p.ads_score}/100` : "Pub non audité",
+                    score: p.ads_score,
+                    issues: p.ads_issues,
+                    opp: p.ads_score !== null && p.ads_score <= 20,
+                    oppTitle: "Aucun tracking publicitaire détecté : opportunité traffic manager",
+                  },
+                ];
+                const badges = [...badgeList].sort(
+                  (a, b) => auditOrder.indexOf(a.key) - auditOrder.indexOf(b.key)
+                );
                 return (
                   <tr key={p.id} className="border-b border-zinc-100 last:border-0 dark:border-zinc-800">
                     <td className="px-4 py-3">
@@ -608,35 +693,17 @@ export default function Home() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-col gap-1">
-                        <span
-                          title={p.audit_issues.join("\n")}
-                          className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${auditStyle(p.audit_score)}`}
-                        >
-                          {p.audit_score !== null ? `Site ${p.audit_score}/100` : "Site non audité"}
-                          {opportunity && <span title="Site à retravailler : bonne opportunité">🎯</span>}
-                        </span>
-                        <span
-                          title={p.social_issues.join("\n")}
-                          className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${auditStyle(p.social_score)}`}
-                        >
-                          {p.social_score !== null ? `Social ${p.social_score}/100` : "Social non audité"}
-                          {p.social_score !== null && p.social_score < 40 && (
-                            <span title="Peu ou pas de réseaux sociaux : opportunité community management">🎯</span>
-                          )}
-                        </span>
-                        <span
-                          title={
-                            p.ads_pixels.length > 0
-                              ? `Pixels détectés : ${p.ads_pixels.join(", ")}`
-                              : (p.ads_issues.join("\n") || undefined)
-                          }
-                          className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${auditStyle(p.ads_score)}`}
-                        >
-                          {p.ads_score !== null ? `Pub ${p.ads_score}/100` : "Pub non audité"}
-                          {p.ads_score !== null && p.ads_score <= 20 && (
-                            <span title="Aucun tracking publicitaire détecté : opportunité traffic manager">🎯</span>
-                          )}
-                        </span>
+                        {badges.map((badge, index) => (
+                          <span
+                            key={badge.key}
+                            title={badge.issues.join("\n")}
+                            className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${auditStyle(badge.score)} ${index === 0 ? "ring-1 ring-blue-400" : ""}`}
+                          >
+                            {index === 0 && <span title="Audit le plus pertinent pour votre offre">⭐</span>}
+                            {badge.label}
+                            {badge.opp && <span title={badge.oppTitle}>🎯</span>}
+                          </span>
+                        ))}
                       </div>
                     </td>
                     <td className="px-4 py-3">
