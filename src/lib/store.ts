@@ -59,9 +59,10 @@ export interface NewProspectInput {
   ads_pixels: string[];
   social_deep: SocialDeepAudit[];
   messages: ProspectMessages | null;
+  last_contact_at: string | null;
 }
 
-export async function addProspect(input: NewProspectInput): Promise<Prospect> {
+export async function addProspect(input: Omit<NewProspectInput, "last_contact_at">): Promise<Prospect> {
   const prospects = await readAll();
   const domain = new URL(input.website).hostname.replace(/^www\./, "");
   const prospect: Prospect = {
@@ -70,6 +71,7 @@ export async function addProspect(input: NewProspectInput): Promise<Prospect> {
     status: "nouveau",
     notes: "",
     created_at: new Date().toISOString(),
+    last_contact_at: null,
     ...input,
   };
   prospects.push(prospect);
@@ -79,7 +81,7 @@ export async function addProspect(input: NewProspectInput): Promise<Prospect> {
 
 export async function updateProspect(
   id: string,
-  patch: Partial<Pick<Prospect, "status" | "notes" | "score" | "pitch" | "social_deep" | "messages">>
+  patch: Partial<Pick<Prospect, "status" | "notes" | "score" | "pitch" | "social_deep" | "messages" | "last_contact_at">>
 ): Promise<Prospect | undefined> {
   const prospects = await readAll();
   const index = prospects.findIndex((p) => p.id === id);
@@ -87,6 +89,9 @@ export async function updateProspect(
   if (patch.status !== undefined) {
     const valid: ProspectStatus[] = ["nouveau", "contacte", "gagne", "perdu"];
     if (!valid.includes(patch.status)) return undefined;
+  }
+  if (patch.status === "contacte" && !patch.last_contact_at && !prospects[index].last_contact_at) {
+    patch.last_contact_at = new Date().toISOString();
   }
   const updated = { ...prospects[index], ...patch };
   prospects[index] = updated;
@@ -106,6 +111,7 @@ function migrate(p: Prospect): Prospect {
     ads_pixels: p.ads_pixels ?? [],
     social_deep: p.social_deep ?? [],
     messages: p.messages ?? null,
+    last_contact_at: p.last_contact_at ?? null,
   };
 }
 

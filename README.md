@@ -4,8 +4,9 @@ Application web de génération de prospects pour freelances et agences : recher
 
 ## Fonctionnement
 
-1. **Recherche guidée par métier** — choisissez un métier (plombier, restaurant, agence immobilière, coiffure...) et une ville : l'app décline automatiquement la requête en plusieurs variantes ciblées (ex. « plombier Bordeaux », « artisan plombier chauffagiste Bordeaux », « dépannage plomberie Bordeaux »), fusionne et dédoublonne les résultats Firecrawl. Une recherche libre reste disponible pour les niches hors catalogue.
-2. **Extraction des contacts** — pour chaque site, extraction structurée (pages accueil + `/contact`) : emails, téléphones, nom et fonction du décideur, réseaux sociaux, services, taille et signaux d'opportunité.
+1. **Recherche guidée par métier, multi-villes** — choisissez un métier (plombier, restaurant, agence immobilière, coiffure...) et une ou plusieurs villes (3 max, séparées par des virgules) : l'app décline automatiquement la requête en variantes ciblées par ville, fusionne et dédoublonne les résultats Firecrawl. Une recherche libre reste disponible pour les niches hors catalogue.
+2. **Analyse en lot (batch)** — tous les sites d'une recherche sont envoyés à Firecrawl en un seul appel batch et analysés en parallèle : 10 sites en ~1-2 minutes au lieu de 5-10. Repli automatique sur l'analyse séquentielle si le batch est indisponible.
+3. **Extraction des contacts** — pour chaque site, extraction structurée (pages accueil + `/contact`) : emails, téléphones, nom et fonction du décideur, réseaux sociaux, services, taille et signaux d'opportunité. Chaque email est vérifié automatiquement (syntaxe, domaine jetable, faute de frappe, enregistrement MX — sans service externe).
 3. **Audit digital complet** — chaque site est audité sur trois dimensions :
    - **Site web** (sur 100) : design daté (détection IA + technologies obsolètes), site non responsive, HTTP non sécurisé, SEO absent (title, meta description, H1, Open Graph), site à l'abandon (copyright ancien).
    - **Réseaux sociaux** (sur 100) : profils Instagram/Facebook/LinkedIn détectés, contenu social intégré au site — l'angle du community manager.
@@ -14,7 +15,7 @@ Application web de génération de prospects pour freelances et agences : recher
 4. **Analyse approfondie des réseaux sociaux** (optionnelle, ≈5 crédits par page) — depuis la fiche d'un prospect, lancez l'analyse de sa page Instagram ou Facebook : abonnés, nombre de publications, fréquence estimée (publications/semaine), date du dernier post, niveau d'engagement (faible/moyen/élevé) et problèmes de gestion détectés. Résultat noté sur 100 et conservé dans la fiche.
 5. **Qualification IA** — un score de pertinence 0-100 et un message d'approche personnalisé sont générés via l'API Mistral, à partir de votre offre et des trois audits (site, réseaux sociaux, publicité).
 6. **Messages prêts à copier** — depuis la fiche d'un prospect, générez par IA une séquence complète : email avec objet + 2 relances (J+3, J+7), DM Instagram et LinkedIn avec relance, script d'appel (ouverture, questions de découverte, objections, rendez-vous). Chaque message est personnalisé avec l'offre et les audits du prospect, et copiable en un clic. L'envoi reste manuel (copier-coller) : simple, conforme RGPD et sans risque de blocage.
-7. **Pipeline** — suivez chaque prospect (Nouveau / Contacté / Gagné / Perdu), triez par « sites à retravailler », filtrez et exportez en CSV.
+7. **Pipeline et relances** — suivez chaque prospect (Nouveau / Contacté / Gagné / Perdu) : le passage en « Contacté » horodate automatiquement le contact, et des alertes « Relance J+3 / J+7 à faire » apparaissent dans le tableau, avec tri dédié. Export CSV complet (audits, derniers contacts...).
 
 ## Stack
 

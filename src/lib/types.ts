@@ -31,6 +31,12 @@ export interface ProspectMessages {
   phone: { initial: ChannelMessage };
 }
 
+export interface EmailVerification {
+  email: string;
+  status: "ok" | "warn" | "invalid";
+  reason: string;
+}
+
 export type ProspectStatus = "nouveau" | "contacte" | "gagne" | "perdu";
 
 export interface SocialLinks {
@@ -65,6 +71,7 @@ export interface Prospect {
   ads_pixels: string[];
   social_deep: SocialDeepAudit[];
   messages: ProspectMessages | null;
+  last_contact_at: string | null;
   status: ProspectStatus;
   notes: string;
   created_at: string;

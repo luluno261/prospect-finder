@@ -5,6 +5,8 @@ import { domainFromUrl } from "@/lib/firecrawl";
 
 export const maxDuration = 120;
 
+const MAX_CITIES = 3;
+
 export async function POST(request: Request) {
   if (!process.env.FIRECRAWL_API_KEY) {
     return NextResponse.json(
@@ -13,7 +15,7 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: { metierId?: string; city?: string; query?: string; limit?: number };
+  let body: { metierId?: string; city?: string; cities?: string[]; query?: string; limit?: number };
   try {
     body = await request.json();
   } catch {
@@ -28,7 +30,13 @@ export async function POST(request: Request) {
     if (!metier) {
       return NextResponse.json({ error: "Métier inconnu." }, { status: 400 });
     }
-    queries = buildQueries(metier, body.city ?? "", 2);
+    const cities = [...new Set((body.cities ?? []).map((c) => c.trim()).filter(Boolean))].slice(0, MAX_CITIES);
+    const singleCity = body.city?.trim() || cities[0] || "";
+    if (!singleCity) {
+      return NextResponse.json({ error: "Indiquez au moins une ville ou zone." }, { status: 400 });
+    }
+    const cityList = cities.length > 0 ? cities : [singleCity];
+    queries = cityList.flatMap((city) => buildQueries(metier, city, cityList.length > 1 ? 1 : 2));
   } else {
     const query = (body.query ?? "").trim();
     if (!query) {

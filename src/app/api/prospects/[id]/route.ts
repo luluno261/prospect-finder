@@ -8,16 +8,17 @@ interface RouteContext {
 
 export async function PATCH(request: Request, context: RouteContext) {
   const { id } = await context.params;
-  let body: { status?: ProspectStatus; notes?: string };
+  let body: { status?: ProspectStatus; notes?: string; last_contact_at?: string };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Corps de requête invalide." }, { status: 400 });
   }
 
-  const patch: { status?: ProspectStatus; notes?: string } = {};
+  const patch: { status?: ProspectStatus; notes?: string; last_contact_at?: string } = {};
   if (body.status !== undefined) patch.status = body.status;
   if (body.notes !== undefined) patch.notes = body.notes;
+  if (body.last_contact_at !== undefined) patch.last_contact_at = body.last_contact_at;
   if (Object.keys(patch).length === 0) {
     return NextResponse.json({ error: "Aucune modification fournie." }, { status: 400 });
   }

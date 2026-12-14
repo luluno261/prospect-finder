@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { EnrichResponseBody, Prospect, ProspectStatus, SearchSite, SocialNetwork } from "@/lib/types";
+import type {
+  EmailVerification,
+  EnrichResponseBody,
+  Prospect,
+  ProspectStatus,
+  SearchSite,
+  SocialNetwork,
+} from "@/lib/types";
 import { STATUS_LABELS } from "@/lib/types";
 import { METIERS } from "@/lib/metiers";
 
@@ -28,6 +35,14 @@ function auditStyle(score: number | null): string {
   return "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300";
 }
 
+function relanceInfo(p: Prospect): { label: string; urgent: boolean } | null {
+  if (p.status !== "contacte" || !p.last_contact_at) return null;
+  const days = Math.floor((Date.now() - new Date(p.last_contact_at).getTime()) / 86400000);
+  if (days >= 7) return { label: `Relance J+7 à faire (${days} j)`, urgent: true };
+  if (days >= 3) return { label: `Relance J+3 à faire (${days} j)`, urgent: false };
+  return null;
+}
+
 export default function Home() {
   const [mode, setMode] = useState<"metier" | "libre">("metier");
   const [metierId, setMetierId] = useState(METIERS[0]?.id ?? "");
@@ -41,7 +56,7 @@ export default function Home() {
   const [prospects, setProspects] = useState<Prospect[]>([]);
   const [statusFilter, setStatusFilter] = useState<"tous" | ProspectStatus>("tous");
   const [textFilter, setTextFilter] = useState("");
-  const [sortBy, setSortBy] = useState<"score" | "audit">("score");
+  const [sortBy, setSortBy] = useState<"score" | "audit" | "relances">("score");
   const [selected, setSelected] = useState<Prospect | null>(null);
   const [deepLoading, setDeepLoading] = useState<SocialNetwork | null>(null);
   const [deepError, setDeepError] = useState<string | null>(null);
@@ -49,6 +64,7 @@ export default function Home() {
   const [msgError, setMsgError] = useState<string | null>(null);
   const [msgChannel, setMsgChannel] = useState<"email" | "instagram" | "linkedin" | "phone">("email");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [emailChecks, setEmailChecks] = useState<Record<string, EmailVerification>>({});
 
   function copyText(text: string, key: string) {
     navigator.clipboard.writeText(text);
@@ -104,6 +120,18 @@ export default function Home() {
       .then((data) => setProspects(data.prospects));
   }, []);
 
+  useEffect(() => {
+    if (!selected) return;
+    for (const email of selected.emails) {
+      if (emailChecks[email]) continue;
+      fetch(`/api/verify-email?email=${encodeURIComponent(email)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((v) => {
+          if (v?.email) setEmailChecks((prev) => ({ ...prev, [v.email]: v }));
+        });
+    }
+  }, [selected, emailChecks]);
+
   async function runSearch(e: React.FormEvent) {
     e.preventDefault();
     const hasInput = mode === "metier" ? Boolean(metierId) : Boolean(query.trim());
@@ -113,8 +141,13 @@ export default function Home() {
     setProgress({ done: 0, total: limit, label: "Recherche des entreprises..." });
 
     try {
+      const cities = city
+        .split(",")
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .slice(0, 3);
       const payload =
-        mode === "metier" ? { metierId, city, limit, offer } : { query, limit, offer };
+        mode === "metier" ? { metierId, cities, city, limit, offer } : { query, limit, offer };
       const searchRes = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -128,27 +161,7 @@ export default function Home() {
         return;
       }
 
-      let emailsFound = 0;
-      for (let i = 0; i < sites.length; i++) {
-        const site = sites[i];
-        setProgress({
-          done: i,
-          total: sites.length,
-          label: `Analyse de ${site.title || site.url}`,
-        });
-        try {
-          const res = await fetch("/api/enrich", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: site.url, title: site.title, description: site.description, offer }),
-          });
-          const data: EnrichResponseBody = await res.json();
-          if (res.ok && !data.skipped && data.emails_found) emailsFound++;
-        } catch {
-          // on continue avec les sites suivants
-        }
-      }
-      await refresh();
+      const emailsFound = await analyzeBatch(sites, offer);
       setProgress({
         done: sites.length,
         total: sites.length,
@@ -162,6 +175,63 @@ export default function Home() {
     }
   }
 
+  async function analyzeBatch(sites: SearchSite[], offer: string): Promise<number> {
+    const startRes = await fetch("/api/enrich-batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls: sites.map((s) => s.url), offer }),
+    });
+    if (!startRes.ok) {
+      const startData = await startRes.json().catch(() => ({}));
+      if (startRes.status === 502) {
+        setProgress({ done: 0, total: sites.length, label: "Analyse en lot indisponible : analyse site par site..." });
+        return analyzeSequential(sites, offer);
+      }
+      throw new Error(startData.error || "Analyse impossible");
+    }
+    const { batch_id }: { batch_id: string } = await startRes.json();
+
+    for (let attempt = 0; attempt < 100; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      const pollRes = await fetch(
+        `/api/enrich-batch?batch_id=${encodeURIComponent(batch_id)}&offer=${encodeURIComponent(offer)}`
+      );
+      const pollData = await pollRes.json();
+      if (!pollRes.ok) throw new Error(pollData.error || "Suivi de l'analyse impossible");
+      setProgress({
+        done: pollData.completed,
+        total: pollData.total,
+        label: `Analyse en lot : ${pollData.completed}/${pollData.total} sites`,
+      });
+      if (pollData.done) {
+        await refresh();
+        return pollData.prospects.filter((p: Prospect) => p.emails.length > 0).length;
+      }
+    }
+    throw new Error("L'analyse en lot a dépassé le temps maximum.");
+  }
+
+  async function analyzeSequential(sites: SearchSite[], offer: string): Promise<number> {
+    let emailsFound = 0;
+    for (let i = 0; i < sites.length; i++) {
+      const site = sites[i];
+      setProgress({ done: i, total: sites.length, label: `Analyse de ${site.title || site.url}` });
+      try {
+        const res = await fetch("/api/enrich", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: site.url, title: site.title, description: site.description, offer }),
+        });
+        const data: EnrichResponseBody = await res.json();
+        if (res.ok && !data.skipped && data.emails_found) emailsFound++;
+      } catch {
+        // on continue avec les sites suivants
+      }
+    }
+    await refresh();
+    return emailsFound;
+  }
+
   async function refresh() {
     const res = await fetch("/api/prospects");
     if (res.ok) {
@@ -171,11 +241,28 @@ export default function Home() {
   }
 
   async function updateStatus(prospect: Prospect, status: ProspectStatus) {
-    setProspects((prev) => prev.map((p) => (p.id === prospect.id ? { ...p, status } : p)));
+    const patched: Prospect = { ...prospect, status };
+    if (status === "contacte" && !prospect.last_contact_at) {
+      patched.last_contact_at = new Date().toISOString();
+    }
+    setProspects((prev) => prev.map((p) => (p.id === prospect.id ? patched : p)));
+    if (selected?.id === prospect.id) setSelected(patched);
     await fetch(`/api/prospects/${prospect.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
+    });
+  }
+
+  async function markRelance(prospect: Prospect) {
+    const now = new Date().toISOString();
+    const patched = { ...prospect, last_contact_at: now };
+    setProspects((prev) => prev.map((p) => (p.id === prospect.id ? patched : p)));
+    setSelected(patched);
+    await fetch(`/api/prospects/${prospect.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ last_contact_at: now }),
     });
   }
 
@@ -199,6 +286,16 @@ export default function Home() {
     if (sortBy === "audit") {
       return [...list].sort((a, b) => (a.audit_score ?? 999) - (b.audit_score ?? 999));
     }
+    if (sortBy === "relances") {
+      return [...list].sort((a, b) => {
+        const ra = relanceInfo(a);
+        const rb = relanceInfo(b);
+        if (ra && !rb) return -1;
+        if (!ra && rb) return 1;
+        if (ra && rb) return Number(rb.urgent) - Number(ra.urgent);
+        return 0;
+      });
+    }
     return list;
   }, [prospects, statusFilter, textFilter, sortBy]);
 
@@ -207,9 +304,10 @@ export default function Home() {
     const opportunities = prospects.filter((p) => p.audit_score !== null && p.audit_score < 55).length;
     const socialOpps = prospects.filter((p) => p.social_score !== null && p.social_score < 40).length;
     const adsOpps = prospects.filter((p) => p.ads_score !== null && p.ads_score <= 20).length;
+    const relances = prospects.filter((p) => relanceInfo(p) !== null).length;
     const scored = prospects.filter((p) => p.score !== null);
     const avg = scored.length ? Math.round(scored.reduce((s, p) => s + (p.score ?? 0), 0) / scored.length) : null;
-    return { total: prospects.length, withEmail, opportunities, socialOpps, adsOpps, avg };
+    return { total: prospects.length, withEmail, opportunities, socialOpps, adsOpps, relances, avg };
   }, [prospects]);
 
   const selectedMetier = METIERS.find((m) => m.id === metierId);
@@ -289,10 +387,13 @@ export default function Home() {
                   id="city"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  placeholder="ex: Bordeaux, Lyon 7e, Gironde, Provence..."
+                  placeholder="ex: Bordeaux — ou plusieurs villes : Bordeaux, Lyon, Nantes"
                   className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
                   disabled={running}
                 />
+                <p className="mt-1 text-xs text-zinc-400">
+                  Plusieurs villes séparées par des virgules (3 max) : une recherche ciblée par ville.
+                </p>
               </div>
             </div>
             <div className="flex flex-col justify-between gap-3 sm:items-end">
@@ -412,7 +513,8 @@ export default function Home() {
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className="text-sm text-zinc-500 dark:text-zinc-400">
-          {stats.total} prospect(s) · {stats.withEmail} avec email · {stats.opportunities} site(s) à retravailler ·{" "}
+          {stats.total} prospect(s) · {stats.withEmail} avec email · {stats.relances} relance(s) à faire ·{" "}
+          {stats.opportunities} site(s) à retravailler ·{" "}
           {stats.socialOpps} sans réseaux sociaux actifs · {stats.adsOpps} sans publicité tracking
           {stats.avg !== null && ` · score moyen ${stats.avg}/100`}
         </span>
@@ -430,6 +532,7 @@ export default function Home() {
           >
             <option value="score">Tri : score IA</option>
             <option value="audit">Tri : sites à retravailler</option>
+            <option value="relances">Tri : relances à faire</option>
           </select>
           <select
             value={statusFilter}
@@ -548,6 +651,21 @@ export default function Home() {
                           </option>
                         ))}
                       </select>
+                      {(() => {
+                        const relance = relanceInfo(p);
+                        if (!relance) return null;
+                        return (
+                          <div
+                            className={`mt-1 rounded-md px-2 py-0.5 text-xs font-medium ${
+                              relance.urgent
+                                ? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                            }`}
+                          >
+                            ⏰ {relance.label}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <button
@@ -752,14 +870,24 @@ export default function Home() {
                         <div key={label} className="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
                           <div className="mb-2 flex items-center justify-between">
                             <span className="text-xs font-semibold text-zinc-500">{label}</span>
-                            <button
-                              onClick={() =>
-                                copyText(`Objet : ${msg.subject ?? ""}\n\n${msg.text}`, `email-${label}`)
-                              }
-                              className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
-                            >
-                              {copiedKey === `email-${label}` ? "Copié !" : "Copier"}
-                            </button>
+                            <span className="flex gap-2">
+                              {label.includes("relance") && (
+                                <button
+                                  onClick={() => markRelance(selected)}
+                                  className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                                >
+                                  Marquer comme relancé
+                                </button>
+                              )}
+                              <button
+                                onClick={() =>
+                                  copyText(`Objet : ${msg.subject ?? ""}\n\n${msg.text}`, `email-${label}`)
+                                }
+                                className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                              >
+                                {copiedKey === `email-${label}` ? "Copié !" : "Copier"}
+                              </button>
+                            </span>
                           </div>
                           {msg.subject && (
                             <p className="mb-1 text-sm font-medium">Objet : {msg.subject}</p>
@@ -778,12 +906,22 @@ export default function Home() {
                         <div key={label} className="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
                           <div className="mb-2 flex items-center justify-between">
                             <span className="text-xs font-semibold text-zinc-500">{label}</span>
-                            <button
-                              onClick={() => copyText(msg.text, `ig-${label}`)}
-                              className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
-                            >
-                              {copiedKey === `ig-${label}` ? "Copié !" : "Copier"}
-                            </button>
+                            <span className="flex gap-2">
+                              {label.includes("relance") && (
+                                <button
+                                  onClick={() => markRelance(selected)}
+                                  className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                                >
+                                  Marquer comme relancé
+                                </button>
+                              )}
+                              <button
+                                onClick={() => copyText(msg.text, `ig-${label}`)}
+                                className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                              >
+                                {copiedKey === `ig-${label}` ? "Copié !" : "Copier"}
+                              </button>
+                            </span>
                           </div>
                           <p className="whitespace-pre-wrap text-sm text-zinc-600 dark:text-zinc-300">{msg.text}</p>
                         </div>
@@ -799,12 +937,22 @@ export default function Home() {
                         <div key={label} className="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
                           <div className="mb-2 flex items-center justify-between">
                             <span className="text-xs font-semibold text-zinc-500">{label}</span>
-                            <button
-                              onClick={() => copyText(msg.text, `li-${label}`)}
-                              className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
-                            >
-                              {copiedKey === `li-${label}` ? "Copié !" : "Copier"}
-                            </button>
+                            <span className="flex gap-2">
+                              {label.includes("relance") && (
+                                <button
+                                  onClick={() => markRelance(selected)}
+                                  className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                                >
+                                  Marquer comme relancé
+                                </button>
+                              )}
+                              <button
+                                onClick={() => copyText(msg.text, `li-${label}`)}
+                                className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                              >
+                                {copiedKey === `li-${label}` ? "Copié !" : "Copier"}
+                              </button>
+                            </span>
                           </div>
                           <p className="whitespace-pre-wrap text-sm text-zinc-600 dark:text-zinc-300">{msg.text}</p>
                         </div>
@@ -934,14 +1082,31 @@ export default function Home() {
               <div>
                 <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500">Emails</h3>
                 {selected.emails.length > 0 ? (
-                  <ul className="text-sm">
-                    {selected.emails.map((e) => (
-                      <li key={e}>
-                        <a href={`mailto:${e}`} className="text-blue-600 hover:underline dark:text-blue-400">
-                          {e}
-                        </a>
-                      </li>
-                    ))}
+                  <ul className="space-y-1 text-sm">
+                    {selected.emails.map((e) => {
+                      const check = emailChecks[e];
+                      return (
+                        <li key={e}>
+                          <a href={`mailto:${e}`} className="text-blue-600 hover:underline dark:text-blue-400">
+                            {e}
+                          </a>
+                          {check && (
+                            <span
+                              className={`ml-2 rounded px-1.5 py-0.5 text-xs ${
+                                check.status === "ok"
+                                  ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                                  : check.status === "warn"
+                                    ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
+                                    : "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
+                              }`}
+                              title={check.reason}
+                            >
+                              {check.status === "ok" ? "✓ valide" : check.status === "warn" ? "⚠ à vérifier" : "✗ invalide"}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
                   <p className="text-sm text-zinc-400">Aucun email trouvé</p>
