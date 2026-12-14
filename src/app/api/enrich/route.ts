@@ -61,6 +61,8 @@ export async function POST(request: Request) {
     signals: contact.buying_signals ?? [],
     score: qualification?.score ?? null,
     pitch: qualification?.pitch ?? null,
+    audit_score: contact.audit.score,
+    audit_issues: contact.audit.issues,
   });
 
   const response: EnrichResponseBody = {

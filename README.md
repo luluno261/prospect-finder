@@ -4,16 +4,18 @@ Application web de génération de prospects pour freelances et agences : recher
 
 ## Fonctionnement
 
-1. **Recherche** — saisissez une requête (`secteur + ville/niche`, ex. « agences immobilières à Bordeaux ») ; l'app interroge [Firecrawl](https://www.firecrawl.dev) pour trouver les sites des entreprises correspondantes.
-2. **Extraction des contacts** — pour chaque site, extraction structurée (pages accueil + `/contact`) : emails, téléphones, nom et fonction du décideur, réseaux sociaux, services, taille et signaux d'opportunité (recrutement, site vieillissant, ...).
-3. **Qualification IA** — un score de pertinence 0-100 et un message d'approche personnalisé sont générés via l'API Mistral, à partir de votre offre.
-4. **Pipeline** — suivez chaque prospect (Nouveau / Contacté / Gagné / Perdu), filtrez, consultez la fiche détaillée et exportez tout en CSV pour votre outil d'emailing.
+1. **Recherche guidée par métier** — choisissez un métier (plombier, restaurant, agence immobilière, coiffure...) et une ville : l'app décline automatiquement la requête en plusieurs variantes ciblées (ex. « plombier Bordeaux », « artisan plombier chauffagiste Bordeaux », « dépannage plomberie Bordeaux »), fusionne et dédoublonne les résultats Firecrawl. Une recherche libre reste disponible pour les niches hors catalogue.
+2. **Extraction des contacts** — pour chaque site, extraction structurée (pages accueil + `/contact`) : emails, téléphones, nom et fonction du décideur, réseaux sociaux, services, taille et signaux d'opportunité.
+3. **Audit du site web** — chaque site est noté sur 100 avec détection automatique des problèmes : design daté (détection IA + technologies obsolètes), site non responsive, HTTP non sécurisé, SEO absent (title, meta description, H1, Open Graph), site à l'abandon (copyright ancien). Un score bas = une opportunité commerciale, signalée par 🎯.
+4. **Qualification IA** — un score de pertinence 0-100 et un message d'approche personnalisé sont générés via l'API Mistral, à partir de votre offre et des résultats de l'audit.
+5. **Pipeline** — suivez chaque prospect (Nouveau / Contacté / Gagné / Perdu), triez par « sites à retravailler », filtrez et exportez en CSV.
 
 ## Stack
 
 - Next.js (App Router, TypeScript, Tailwind CSS)
-- Firecrawl (`/search`, `/scrape` avec extraction JSON) pour la collecte
+- Firecrawl (`/search`, `/scrape` avec extraction JSON + HTML) pour la collecte et l'audit
 - API Mistral pour le scoring et les accroches
+- Catalogue de métiers extensible dans `src/lib/metiers.ts` (templates de requêtes + axes d'audit par métier)
 - Stockage : fichier JSON local (`data/prospects.json`), sans dépendance externe
 
 ## Démarrage

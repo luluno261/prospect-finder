@@ -23,6 +23,8 @@ export interface Prospect {
   signals: string[];
   score: number | null;
   pitch: string | null;
+  audit_score: number | null;
+  audit_issues: string[];
   status: ProspectStatus;
   notes: string;
   created_at: string;
@@ -35,7 +37,9 @@ export interface SearchSite {
 }
 
 export interface SearchRequestBody {
-  query: string;
+  metierId?: string;
+  city?: string;
+  query?: string;
   limit?: number;
 }
 

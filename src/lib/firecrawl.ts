@@ -1,4 +1,5 @@
 import type { SearchSite } from "./types";
+import { auditSite, type SiteAudit } from "./audit";
 
 const FIRECRAWL_API = "https://api.firecrawl.dev/v2";
 
@@ -66,7 +67,16 @@ const CONTACT_SCHEMA = {
     buying_signals: {
       type: "array",
       items: { type: "string" },
-      description: "Signaux d'opportunité commerciale observés: recrutement en cours, site qui date, absence de réservation en ligne, expansion, projet mentionné... Tableau vide si aucun.",
+      description: "Signaux d'opportunité commerciale observés: recrutement en cours, absence de réservation en ligne, expansion, projet mentionné... Tableau vide si aucun.",
+    },
+    website_outdated: {
+      type: "boolean",
+      description: "Vrai si le site semble visuellement daté, mal conçu ou négligé (design ancien, photos de mauvaise qualité, navigation confuse, informations obsolètes).",
+    },
+    website_issues: {
+      type: "array",
+      items: { type: "string" },
+      description: "Problèmes de qualité du site web observés (ex: design des années 2010, pas de photos, menu cassé, contenu obsolète, pas de bouton de contact). Tableau vide si le site est de bonne qualité.",
     },
   },
   required: [
@@ -83,12 +93,14 @@ const CONTACT_SCHEMA = {
     "services",
     "company_size",
     "buying_signals",
+    "website_outdated",
+    "website_issues",
   ],
 } as const;
 
 export const EXTRACTION_PROMPT =
   "Extrait les informations de contact et de présentation de cette entreprise depuis le contenu de la page. " +
-  "Ne renvoie que des informations réellement présentes dans la page: n'invente jamais une adresse email, un téléphone ou un nom.";
+  "Évalue aussi la qualité du site web. Ne renvoie que des informations réellement présentes: n'invente jamais une adresse email, un téléphone ou un nom.";
 
 function headers(): HeadersInit {
   return {
@@ -125,6 +137,12 @@ export async function searchSites(query: string, limit: number): Promise<SearchS
     .map((r) => ({ url: r.url, title: r.title ?? "", description: r.description ?? "" }));
 }
 
+interface ScrapeResult {
+  json: ScrapedJson | null;
+  html: string | null;
+  metadata: { title?: string | null; description?: string | null; statusCode?: number | null } | null;
+}
+
 interface ScrapedJson {
   company_name?: string;
   description?: string;
@@ -139,15 +157,17 @@ interface ScrapedJson {
   services?: string[];
   company_size?: string;
   buying_signals?: string[];
+  website_outdated?: boolean;
+  website_issues?: string[];
 }
 
-async function scrapeJson(url: string): Promise<ScrapedJson | null> {
+async function scrapeJson(url: string): Promise<ScrapeResult | null> {
   const res = await fetch(`${FIRECRAWL_API}/scrape`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({
       url,
-      formats: ["json"],
+      formats: ["json", "html"],
       onlyMainContent: false,
       timeout: 60000,
       jsonOptions: { prompt: EXTRACTION_PROMPT, schema: CONTACT_SCHEMA },
@@ -158,7 +178,12 @@ async function scrapeJson(url: string): Promise<ScrapedJson | null> {
     return null;
   }
   const payload = await res.json();
-  return (payload?.data?.json as ScrapedJson | undefined) ?? null;
+  const data = payload?.data;
+  return {
+    json: (data?.json as ScrapedJson | undefined) ?? null,
+    html: (data?.html as string | undefined) ?? null,
+    metadata: (data?.metadata as ScrapeResult["metadata"]) ?? null,
+  };
 }
 
 function originOf(url: string): string {
@@ -168,39 +193,51 @@ function originOf(url: string): string {
 export interface ContactData extends ScrapedJson {
   emails_found: boolean;
   pages_scraped: number;
+  audit: SiteAudit;
 }
 
 export async function extractContactData(siteUrl: string): Promise<ContactData> {
   const home = await scrapeJson(siteUrl);
-  const emails = home?.emails?.filter((e) => /.+@.+\..+/.test(e)) ?? [];
-  let pages = home ? 1 : 0;
-  let result = home;
+  const emails = home?.json?.emails?.filter((e) => /.+@.+\..+/.test(e)) ?? [];
+  let pages = home?.json ? 1 : 0;
+  let result = home?.json ?? null;
 
   if (emails.length === 0) {
     const contact = await scrapeJson(`${originOf(siteUrl)}/contact`);
-    if (contact) {
+    if (contact?.json) {
       pages += 1;
       result = {
-        ...contact,
-        company_name: contact.company_name || home?.company_name || "",
-        description: contact.description || home?.description || "",
-        emails: contact.emails?.length ? contact.emails : emails,
-        phones: contact.phones?.length ? contact.phones : home?.phones ?? [],
-        services: contact.services?.length ? contact.services : home?.services ?? [],
-        buying_signals: contact.buying_signals?.length
-          ? contact.buying_signals
-          : home?.buying_signals ?? [],
+        ...contact.json,
+        company_name: contact.json.company_name || home?.json?.company_name || "",
+        description: contact.json.description || home?.json?.description || "",
+        emails: contact.json.emails?.length ? contact.json.emails : emails,
+        phones: contact.json.phones?.length ? contact.json.phones : home?.json?.phones ?? [],
+        services: contact.json.services?.length ? contact.json.services : home?.json?.services ?? [],
+        buying_signals: contact.json.buying_signals?.length
+          ? contact.json.buying_signals
+          : home?.json?.buying_signals ?? [],
       };
     }
   }
 
   const merged = result ?? {};
   const finalEmails = (merged.emails ?? []).filter((e) => /.+@.+\..+/.test(e));
+  const audit = auditSite({
+    url: siteUrl,
+    title: home?.metadata?.title ?? home?.json?.description ?? null,
+    description: home?.metadata?.description ?? null,
+    html: home?.html ?? null,
+    statusCode: home?.metadata?.statusCode ?? null,
+    aiIssues: merged.website_issues ?? [],
+    aiOutdated: merged.website_outdated ?? false,
+  });
+
   return {
     ...merged,
     emails: finalEmails,
     phones: merged.phones ?? [],
     emails_found: finalEmails.length > 0,
     pages_scraped: pages,
+    audit,
   };
 }

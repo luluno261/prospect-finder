@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { EnrichResponseBody, Prospect, ProspectStatus, SearchSite } from "@/lib/types";
 import { STATUS_LABELS } from "@/lib/types";
+import { METIERS } from "@/lib/metiers";
 
 const STATUS_ORDER: ProspectStatus[] = ["nouveau", "contacte", "gagne", "perdu"];
 
@@ -20,7 +21,17 @@ function scoreStyle(score: number | null): string {
   return "text-red-600 dark:text-red-400 font-semibold";
 }
 
+function auditStyle(score: number | null): string {
+  if (score === null) return "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400";
+  if (score >= 80) return "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300";
+  if (score >= 55) return "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300";
+  return "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300";
+}
+
 export default function Home() {
+  const [mode, setMode] = useState<"metier" | "libre">("metier");
+  const [metierId, setMetierId] = useState(METIERS[0]?.id ?? "");
+  const [city, setCity] = useState("");
   const [query, setQuery] = useState("");
   const [offer, setOffer] = useState("");
   const [limit, setLimit] = useState(10);
@@ -30,16 +41,9 @@ export default function Home() {
   const [prospects, setProspects] = useState<Prospect[]>([]);
   const [statusFilter, setStatusFilter] = useState<"tous" | ProspectStatus>("tous");
   const [textFilter, setTextFilter] = useState("");
+  const [sortBy, setSortBy] = useState<"score" | "audit">("score");
   const [selected, setSelected] = useState<Prospect | null>(null);
   const [copied, setCopied] = useState(false);
-
-  const refresh = useCallback(async () => {
-    const res = await fetch("/api/prospects");
-    if (res.ok) {
-      const data = await res.json();
-      setProspects(data.prospects);
-    }
-  }, []);
 
   useEffect(() => {
     fetch("/api/prospects")
@@ -49,29 +53,36 @@ export default function Home() {
 
   async function runSearch(e: React.FormEvent) {
     e.preventDefault();
-    if (!query.trim() || running) return;
+    const hasInput = mode === "metier" ? Boolean(metierId) : Boolean(query.trim());
+    if (!hasInput || running) return;
     setRunning(true);
     setError(null);
     setProgress({ done: 0, total: limit, label: "Recherche des entreprises..." });
 
     try {
+      const payload =
+        mode === "metier" ? { metierId, city, limit, offer } : { query, limit, offer };
       const searchRes = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, limit }),
+        body: JSON.stringify(payload),
       });
       const searchData = await searchRes.json();
       if (!searchRes.ok) throw new Error(searchData.error || "Recherche impossible");
       const sites: SearchSite[] = searchData.sites;
       if (sites.length === 0) {
-        setError("Aucun site trouvé pour cette requête. Essayez une formulation différente.");
+        setError(searchData.error || "Aucun site trouvé pour cette recherche.");
         return;
       }
 
       let emailsFound = 0;
       for (let i = 0; i < sites.length; i++) {
         const site = sites[i];
-        setProgress({ done: i, total: sites.length, label: `Extraction: ${site.url}` });
+        setProgress({
+          done: i,
+          total: sites.length,
+          label: `Analyse de ${site.title || site.url}`,
+        });
         try {
           const res = await fetch("/api/enrich", {
             method: "POST",
@@ -85,12 +96,24 @@ export default function Home() {
         }
       }
       await refresh();
-      setProgress({ done: sites.length, total: sites.length, label: `Terminé: ${emailsFound} prospect(s) avec email sur ${sites.length}` });
+      setProgress({
+        done: sites.length,
+        total: sites.length,
+        label: `Terminé : ${emailsFound} prospect(s) avec email sur ${sites.length} sites analysés`,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur inconnue");
       setProgress(null);
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function refresh() {
+    const res = await fetch("/api/prospects");
+    if (res.ok) {
+      const data = await res.json();
+      setProspects(data.prospects);
     }
   }
 
@@ -111,7 +134,7 @@ export default function Home() {
 
   const filtered = useMemo(() => {
     const text = textFilter.trim().toLowerCase();
-    return prospects.filter((p) => {
+    const list = prospects.filter((p) => {
       if (statusFilter !== "tous" && p.status !== statusFilter) return false;
       if (!text) return true;
       return (
@@ -120,14 +143,21 @@ export default function Home() {
         p.emails.some((e) => e.toLowerCase().includes(text))
       );
     });
-  }, [prospects, statusFilter, textFilter]);
+    if (sortBy === "audit") {
+      return [...list].sort((a, b) => (a.audit_score ?? 999) - (b.audit_score ?? 999));
+    }
+    return list;
+  }, [prospects, statusFilter, textFilter, sortBy]);
 
   const stats = useMemo(() => {
     const withEmail = prospects.filter((p) => p.emails.length > 0).length;
+    const opportunities = prospects.filter((p) => p.audit_score !== null && p.audit_score < 55).length;
     const scored = prospects.filter((p) => p.score !== null);
     const avg = scored.length ? Math.round(scored.reduce((s, p) => s + (p.score ?? 0), 0) / scored.length) : null;
-    return { total: prospects.length, withEmail, avg };
+    return { total: prospects.length, withEmail, opportunities, avg };
   }, [prospects]);
+
+  const selectedMetier = METIERS.find((m) => m.id === metierId);
 
   function copyPitch(pitch: string) {
     navigator.clipboard.writeText(pitch);
@@ -140,7 +170,7 @@ export default function Home() {
       <header className="mb-8">
         <h1 className="text-3xl font-bold tracking-tight">Prospect Finder</h1>
         <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          Trouvez des entreprises et leurs coordonnées de contact pour développer votre activité.
+          Trouvez des entreprises à démarcher : contacts, décideurs et sites web à améliorer, en quelques clics.
         </p>
       </header>
 
@@ -148,59 +178,151 @@ export default function Home() {
         onSubmit={runSearch}
         className="mb-8 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
       >
-        <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
-          <div className="space-y-4">
-            <div>
-              <label htmlFor="query" className="mb-1 block text-sm font-medium">
-                Recherche de prospects
-              </label>
-              <input
-                id="query"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="ex: agences immobilières à Bordeaux, cabinets dentaires Paris, e-commerce mode France"
-                className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
-                disabled={running}
-              />
+        <div className="mb-4 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setMode("metier")}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
+              mode === "metier"
+                ? "bg-blue-600 text-white"
+                : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+            }`}
+          >
+            Par métier
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("libre")}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
+              mode === "libre"
+                ? "bg-blue-600 text-white"
+                : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+            }`}
+          >
+            Recherche libre
+          </button>
+        </div>
+
+        {mode === "metier" ? (
+          <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
+            <div className="space-y-4">
+              <div>
+                <label className="mb-2 block text-sm font-medium">Quel métier visez-vous ?</label>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                  {METIERS.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setMetierId(m.id)}
+                      disabled={running}
+                      title={m.description}
+                      className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
+                        metierId === m.id
+                          ? "border-blue-600 bg-blue-50 font-medium dark:bg-blue-950"
+                          : "border-zinc-200 hover:border-blue-300 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                      } ${running ? "cursor-not-allowed opacity-60" : ""}`}
+                    >
+                      <span className="mr-1.5">{m.emoji}</span>
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label htmlFor="city" className="mb-1 block text-sm font-medium">
+                  Ville ou zone
+                </label>
+                <input
+                  id="city"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="ex: Bordeaux, Lyon 7e, Gironde, Provence..."
+                  className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+                  disabled={running}
+                />
+              </div>
             </div>
-            <div>
-              <label htmlFor="offer" className="mb-1 block text-sm font-medium">
-                Votre offre <span className="font-normal text-zinc-500">(pour la qualification et l&apos;accroche personnalisée)</span>
-              </label>
-              <input
-                id="offer"
-                value={offer}
-                onChange={(e) => setOffer(e.target.value)}
-                placeholder="ex: refonte de sites web pour commerces locaux, création de logos, SEO..."
-                className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
-                disabled={running}
-              />
+            <div className="flex flex-col justify-between gap-3 sm:items-end">
+              <div>
+                <label htmlFor="limit-metier" className="mb-1 block text-sm font-medium">
+                  Nb de sites
+                </label>
+                <input
+                  id="limit-metier"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={limit}
+                  onChange={(e) => setLimit(Number(e.target.value))}
+                  className="w-24 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+                  disabled={running}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={running || !metierId}
+                className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {running ? "Recherche..." : "Trouver des prospects"}
+              </button>
             </div>
           </div>
-          <div className="flex flex-col justify-between gap-3 sm:items-end">
-            <div>
-              <label htmlFor="limit" className="mb-1 block text-sm font-medium">
-                Nb de sites
-              </label>
-              <input
-                id="limit"
-                type="number"
-                min={1}
-                max={20}
-                value={limit}
-                onChange={(e) => setLimit(Number(e.target.value))}
-                className="w-24 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
-                disabled={running}
-              />
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="query" className="mb-1 block text-sm font-medium">
+                  Recherche libre
+                </label>
+                <input
+                  id="query"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="ex: agences immobilières à Bordeaux, cabinets dentaires Paris..."
+                  className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+                  disabled={running}
+                />
+              </div>
             </div>
-            <button
-              type="submit"
-              disabled={running || !query.trim()}
-              className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {running ? "Recherche en cours..." : "Lancer la recherche"}
-            </button>
+            <div className="flex flex-col justify-between gap-3 sm:items-end">
+              <div>
+                <label htmlFor="limit-libre" className="mb-1 block text-sm font-medium">
+                  Nb de sites
+                </label>
+                <input
+                  id="limit-libre"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={limit}
+                  onChange={(e) => setLimit(Number(e.target.value))}
+                  className="w-24 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+                  disabled={running}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={running || !query.trim()}
+                className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {running ? "Recherche..." : "Lancer la recherche"}
+              </button>
+            </div>
           </div>
+        )}
+
+        <div className="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800">
+          <label htmlFor="offer" className="mb-1 block text-sm font-medium">
+            Votre offre <span className="font-normal text-zinc-500">(pour le score et l&apos;accroche personnalisée)</span>
+          </label>
+          <input
+            id="offer"
+            value={offer}
+            onChange={(e) => setOffer(e.target.value)}
+            placeholder="ex: refonte de sites web pour commerces locaux, création de logos, SEO..."
+            className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+            disabled={running}
+          />
         </div>
 
         {progress && (
@@ -225,11 +347,19 @@ export default function Home() {
             {error}
           </p>
         )}
+
+        {mode === "metier" && selectedMetier && !running && (
+          <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
+            Recherche intelligente : la requête « {selectedMetier.label.toLowerCase()} » est déclinée en{" "}
+            {selectedMetier.queryTemplates.length} variantes ciblées, et chaque site est audité
+            (design daté, SEO, responsive, sécurité...).
+          </p>
+        )}
       </form>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className="text-sm text-zinc-500 dark:text-zinc-400">
-          {stats.total} prospect(s) · {stats.withEmail} avec email
+          {stats.total} prospect(s) · {stats.withEmail} avec email · {stats.opportunities} site(s) à retravailler
           {stats.avg !== null && ` · score moyen ${stats.avg}/100`}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -239,6 +369,14 @@ export default function Home() {
             placeholder="Filtrer..."
             className="rounded-lg border border-zinc-300 bg-transparent px-3 py-1.5 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
           />
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as "score" | "audit")}
+            className="rounded-lg border border-zinc-300 bg-transparent px-3 py-1.5 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+          >
+            <option value="score">Tri : score IA</option>
+            <option value="audit">Tri : sites à retravailler</option>
+          </select>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as "tous" | ProspectStatus)}
@@ -262,92 +400,100 @@ export default function Home() {
 
       {filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-300 p-10 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-          Aucun prospect pour l&apos;instant. Lancez une recherche ci-dessus pour commencer à remplir votre pipeline.
+          Aucun prospect pour l&apos;instant. Choisissez un métier ci-dessus pour remplir votre pipeline.
         </div>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-zinc-200 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-                <th className="px-4 py-3">Score</th>
+                <th className="px-4 py-3">Score IA</th>
                 <th className="px-4 py-3">Entreprise</th>
                 <th className="px-4 py-3">Contact</th>
-                <th className="px-4 py-3">Décideur</th>
+                <th className="px-4 py-3">Site web</th>
                 <th className="px-4 py-3">Statut</th>
                 <th className="px-4 py-3"></th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((p) => (
-                <tr key={p.id} className="border-b border-zinc-100 last:border-0 dark:border-zinc-800">
-                  <td className="px-4 py-3">
-                    <span className={scoreStyle(p.score)}>{p.score !== null ? `${p.score}` : "—"}</span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="font-medium">{p.company_name}</div>
-                    <a
-                      href={p.website}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs text-blue-600 hover:underline dark:text-blue-400"
-                    >
-                      {p.domain}
-                    </a>
-                  </td>
-                  <td className="px-4 py-3">
-                    {p.emails.length > 0 ? (
-                      <a href={`mailto:${p.emails[0]}`} className="text-xs hover:underline">
-                        {p.emails[0]}
+              {filtered.map((p) => {
+                const opportunity = p.audit_score !== null && p.audit_score < 55;
+                return (
+                  <tr key={p.id} className="border-b border-zinc-100 last:border-0 dark:border-zinc-800">
+                    <td className="px-4 py-3">
+                      <span className={scoreStyle(p.score)}>{p.score !== null ? `${p.score}` : "—"}</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium">{p.company_name}</div>
+                      <a
+                        href={p.website}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                      >
+                        {p.domain}
                       </a>
-                    ) : (
-                      <span className="text-xs text-zinc-400">—</span>
-                    )}
-                    {p.emails.length > 1 && (
-                      <span className="ml-1 text-xs text-zinc-400">+{p.emails.length - 1}</span>
-                    )}
-                    {p.phones[0] && (
-                      <div className="text-xs text-zinc-500 dark:text-zinc-400">{p.phones[0]}</div>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    {p.decision_maker ? (
-                      <>
-                        <div className="text-xs font-medium">{p.decision_maker}</div>
-                        <div className="text-xs text-zinc-500 dark:text-zinc-400">{p.decision_maker_role}</div>
-                      </>
-                    ) : (
-                      <span className="text-xs text-zinc-400">—</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <select
-                      value={p.status}
-                      onChange={(e) => updateStatus(p, e.target.value as ProspectStatus)}
-                      className={`rounded-md px-2 py-1 text-xs font-medium outline-none ${STATUS_STYLES[p.status]}`}
-                    >
-                      {STATUS_ORDER.map((s) => (
-                        <option key={s} value={s}>
-                          {STATUS_LABELS[s]}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      onClick={() => setSelected(p)}
-                      className="rounded-md px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950"
-                    >
-                      Détails
-                    </button>
-                    <button
-                      onClick={() => removeProspect(p.id)}
-                      className="rounded-md px-2 py-1 text-xs text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950"
-                    >
-                      Supprimer
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="px-4 py-3">
+                      {p.emails.length > 0 ? (
+                        <a href={`mailto:${p.emails[0]}`} className="text-xs hover:underline">
+                          {p.emails[0]}
+                        </a>
+                      ) : (
+                        <span className="text-xs text-zinc-400">—</span>
+                      )}
+                      {p.emails.length > 1 && (
+                        <span className="ml-1 text-xs text-zinc-400">+{p.emails.length - 1}</span>
+                      )}
+                      {p.phones[0] && (
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400">{p.phones[0]}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        title={p.audit_issues.join("\n")}
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${auditStyle(p.audit_score)}`}
+                      >
+                        {p.audit_score !== null ? `Qualité site ${p.audit_score}/100` : "Non audité"}
+                        {opportunity && <span title="Site à retravailler : bonne opportunité">🎯</span>}
+                      </span>
+                      {p.audit_issues.length > 0 && (
+                        <div className="mt-1 max-w-52 truncate text-xs text-zinc-500 dark:text-zinc-400" title={p.audit_issues.join(" · ")}>
+                          {p.audit_issues[0]}
+                          {p.audit_issues.length > 1 && ` +${p.audit_issues.length - 1}`}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <select
+                        value={p.status}
+                        onChange={(e) => updateStatus(p, e.target.value as ProspectStatus)}
+                        className={`rounded-md px-2 py-1 text-xs font-medium outline-none ${STATUS_STYLES[p.status]}`}
+                      >
+                        {STATUS_ORDER.map((s) => (
+                          <option key={s} value={s}>
+                            {STATUS_LABELS[s]}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        onClick={() => setSelected(p)}
+                        className="rounded-md px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950"
+                      >
+                        Détails
+                      </button>
+                      <button
+                        onClick={() => removeProspect(p.id)}
+                        className="rounded-md px-2 py-1 text-xs text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950"
+                      >
+                        Supprimer
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -378,6 +524,7 @@ export default function Home() {
                 <div className={`text-2xl ${scoreStyle(selected.score)}`}>
                   {selected.score !== null ? `${selected.score}/100` : "Non scoré"}
                 </div>
+                <div className="text-xs text-zinc-500">score IA</div>
               </div>
             </div>
 
@@ -401,6 +548,28 @@ export default function Home() {
                 <p className="text-sm">{selected.pitch}</p>
               </div>
             )}
+
+            <div className="mb-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                  Audit du site web
+                </h3>
+                <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${auditStyle(selected.audit_score)}`}>
+                  {selected.audit_score !== null ? `${selected.audit_score}/100` : "Non audité"}
+                </span>
+              </div>
+              {selected.audit_issues.length > 0 ? (
+                <ul className="list-inside list-disc text-sm text-zinc-600 dark:text-zinc-300">
+                  {selected.audit_issues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                  Aucun problème détecté : site de bonne qualité.
+                </p>
+              )}
+            </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>

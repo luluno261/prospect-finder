@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { searchSites } from "@/lib/firecrawl";
+import { buildQueries, getMetier } from "@/lib/metiers";
+import { domainFromUrl } from "@/lib/firecrawl";
 
 export const maxDuration = 120;
 
@@ -11,22 +13,61 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: { query?: string; limit?: number };
+  let body: { metierId?: string; city?: string; query?: string; limit?: number };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Corps de requête invalide." }, { status: 400 });
   }
 
-  const query = (body.query ?? "").trim();
   const limit = Math.min(Math.max(Number(body.limit) || 10, 1), 20);
-  if (!query) {
-    return NextResponse.json({ error: "La requête de recherche est obligatoire." }, { status: 400 });
+
+  let queries: string[];
+  if (body.metierId) {
+    const metier = getMetier(body.metierId);
+    if (!metier) {
+      return NextResponse.json({ error: "Métier inconnu." }, { status: 400 });
+    }
+    queries = buildQueries(metier, body.city ?? "", 2);
+  } else {
+    const query = (body.query ?? "").trim();
+    if (!query) {
+      return NextResponse.json(
+        { error: "Choisissez un métier ou saisissez une recherche libre." },
+        { status: 400 }
+      );
+    }
+    queries = [query];
   }
 
   try {
-    const sites = await searchSites(query, limit);
-    return NextResponse.json({ sites });
+    const settled = await Promise.allSettled(
+      queries.map((q) => searchSites(q, Math.ceil(limit / queries.length) + 1))
+    );
+    const byDomain = new Map<string, { url: string; title: string; description: string }>();
+    for (const outcome of settled) {
+      if (outcome.status !== "fulfilled") continue;
+      for (const site of outcome.value) {
+        try {
+          const domain = domainFromUrl(site.url);
+          if (!byDomain.has(domain)) {
+            byDomain.set(domain, site);
+          }
+        } catch {
+          // URL invalide: ignorée
+        }
+      }
+    }
+    const sites = [...byDomain.values()].slice(0, limit);
+    if (sites.length === 0) {
+      return NextResponse.json({
+        sites,
+        queries,
+        error:
+          "Aucun site trouvé pour cette recherche. Essayez une autre ville ou un autre métier.",
+      });
+    }
+    return NextResponse.json({ sites, queries });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Erreur inconnue";
     return NextResponse.json({ error: `Recherche impossible: ${message}` }, { status: 502 });

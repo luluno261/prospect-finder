@@ -23,7 +23,7 @@ async function writeAll(prospects: Prospect[]): Promise<void> {
 
 export async function listProspects(): Promise<Prospect[]> {
   const prospects = await readAll();
-  return prospects.sort((a, b) => {
+  return prospects.map(migrate).sort((a, b) => {
     const scoreA = a.score ?? -1;
     const scoreB = b.score ?? -1;
     if (scoreB !== scoreA) return scoreB - scoreA;
@@ -50,6 +50,8 @@ export interface NewProspectInput {
   signals: string[];
   score: number | null;
   pitch: string | null;
+  audit_score: number | null;
+  audit_issues: string[];
 }
 
 export async function addProspect(input: NewProspectInput): Promise<Prospect> {
@@ -83,6 +85,14 @@ export async function updateProspect(
   prospects[index] = updated;
   await writeAll(prospects);
   return updated;
+}
+
+function migrate(p: Prospect): Prospect {
+  return {
+    ...p,
+    audit_score: p.audit_score ?? null,
+    audit_issues: p.audit_issues ?? [],
+  };
 }
 
 export async function deleteProspect(id: string): Promise<boolean> {

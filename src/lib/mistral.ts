@@ -17,13 +17,20 @@ export async function qualifyProspect(
     "Tu es un assistant de prospection commerciale pour des freelances et agences à la recherche de clients. " +
     "On te fournit les informations collectées sur une entreprise et l'offre du freelance qui la contacte. " +
     "Réponds uniquement en JSON avec les clés \"score\" (entier 0-100: probabilité que cette entreprise ait besoin de l'offre, " +
-    "en tenant compte des signaux d'achat, de la présence de contacts directs et de la cohérence entre l'offre et l'activité) " +
+    "en tenant compte des signaux d'achat, de l'état du site web (un site mal conçu ou sans SEO est une opportunité " +
+    "pour un freelance web, mais un frein pour d'autres offres), de la présence de contacts directs et de la cohérence " +
+    "entre l'offre et l'activité) " +
     "et \"pitch\" (message d'approche personnalisé en français, 2-3 phrases, ton direct et humain, sans formules creuses, " +
-    "qui mentionne un élément concret observé chez le prospect et ce que l'offre lui apporte).";
+    "qui mentionne un élément concret observé chez le prospect (dont un problème de son site si pertinent) et ce que " +
+    "l'offre lui apporte).";
 
   const user = JSON.stringify({
     offre_du_freelance: offer || "Non précisée",
     site_web: website,
+    audit_du_site: {
+      score_qualite: contact.audit.score,
+      problemes_detectes: contact.audit.issues,
+    },
     entreprise: {
       nom: contact.company_name,
       description: contact.description,
