@@ -1,0 +1,512 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { EnrichResponseBody, Prospect, ProspectStatus, SearchSite } from "@/lib/types";
+import { STATUS_LABELS } from "@/lib/types";
+
+const STATUS_ORDER: ProspectStatus[] = ["nouveau", "contacte", "gagne", "perdu"];
+
+const STATUS_STYLES: Record<ProspectStatus, string> = {
+  nouveau: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300",
+  contacte: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+  gagne: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+  perdu: "bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
+};
+
+function scoreStyle(score: number | null): string {
+  if (score === null) return "text-zinc-400 dark:text-zinc-600";
+  if (score >= 70) return "text-emerald-600 dark:text-emerald-400 font-semibold";
+  if (score >= 40) return "text-amber-600 dark:text-amber-400 font-semibold";
+  return "text-red-600 dark:text-red-400 font-semibold";
+}
+
+export default function Home() {
+  const [query, setQuery] = useState("");
+  const [offer, setOffer] = useState("");
+  const [limit, setLimit] = useState(10);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [prospects, setProspects] = useState<Prospect[]>([]);
+  const [statusFilter, setStatusFilter] = useState<"tous" | ProspectStatus>("tous");
+  const [textFilter, setTextFilter] = useState("");
+  const [selected, setSelected] = useState<Prospect | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const res = await fetch("/api/prospects");
+    if (res.ok) {
+      const data = await res.json();
+      setProspects(data.prospects);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/prospects")
+      .then((res) => (res.ok ? res.json() : { prospects: [] }))
+      .then((data) => setProspects(data.prospects));
+  }, []);
+
+  async function runSearch(e: React.FormEvent) {
+    e.preventDefault();
+    if (!query.trim() || running) return;
+    setRunning(true);
+    setError(null);
+    setProgress({ done: 0, total: limit, label: "Recherche des entreprises..." });
+
+    try {
+      const searchRes = await fetch("/api/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, limit }),
+      });
+      const searchData = await searchRes.json();
+      if (!searchRes.ok) throw new Error(searchData.error || "Recherche impossible");
+      const sites: SearchSite[] = searchData.sites;
+      if (sites.length === 0) {
+        setError("Aucun site trouvé pour cette requête. Essayez une formulation différente.");
+        return;
+      }
+
+      let emailsFound = 0;
+      for (let i = 0; i < sites.length; i++) {
+        const site = sites[i];
+        setProgress({ done: i, total: sites.length, label: `Extraction: ${site.url}` });
+        try {
+          const res = await fetch("/api/enrich", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: site.url, title: site.title, description: site.description, offer }),
+          });
+          const data: EnrichResponseBody = await res.json();
+          if (res.ok && !data.skipped && data.emails_found) emailsFound++;
+        } catch {
+          // on continue avec les sites suivants
+        }
+      }
+      await refresh();
+      setProgress({ done: sites.length, total: sites.length, label: `Terminé: ${emailsFound} prospect(s) avec email sur ${sites.length}` });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur inconnue");
+      setProgress(null);
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  async function updateStatus(prospect: Prospect, status: ProspectStatus) {
+    setProspects((prev) => prev.map((p) => (p.id === prospect.id ? { ...p, status } : p)));
+    await fetch(`/api/prospects/${prospect.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+  }
+
+  async function removeProspect(id: string) {
+    setProspects((prev) => prev.filter((p) => p.id !== id));
+    if (selected?.id === id) setSelected(null);
+    await fetch(`/api/prospects/${id}`, { method: "DELETE" });
+  }
+
+  const filtered = useMemo(() => {
+    const text = textFilter.trim().toLowerCase();
+    return prospects.filter((p) => {
+      if (statusFilter !== "tous" && p.status !== statusFilter) return false;
+      if (!text) return true;
+      return (
+        p.company_name.toLowerCase().includes(text) ||
+        p.domain.toLowerCase().includes(text) ||
+        p.emails.some((e) => e.toLowerCase().includes(text))
+      );
+    });
+  }, [prospects, statusFilter, textFilter]);
+
+  const stats = useMemo(() => {
+    const withEmail = prospects.filter((p) => p.emails.length > 0).length;
+    const scored = prospects.filter((p) => p.score !== null);
+    const avg = scored.length ? Math.round(scored.reduce((s, p) => s + (p.score ?? 0), 0) / scored.length) : null;
+    return { total: prospects.length, withEmail, avg };
+  }, [prospects]);
+
+  function copyPitch(pitch: string) {
+    navigator.clipboard.writeText(pitch);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
+      <header className="mb-8">
+        <h1 className="text-3xl font-bold tracking-tight">Prospect Finder</h1>
+        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+          Trouvez des entreprises et leurs coordonnées de contact pour développer votre activité.
+        </p>
+      </header>
+
+      <form
+        onSubmit={runSearch}
+        className="mb-8 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+      >
+        <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
+          <div className="space-y-4">
+            <div>
+              <label htmlFor="query" className="mb-1 block text-sm font-medium">
+                Recherche de prospects
+              </label>
+              <input
+                id="query"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="ex: agences immobilières à Bordeaux, cabinets dentaires Paris, e-commerce mode France"
+                className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+                disabled={running}
+              />
+            </div>
+            <div>
+              <label htmlFor="offer" className="mb-1 block text-sm font-medium">
+                Votre offre <span className="font-normal text-zinc-500">(pour la qualification et l&apos;accroche personnalisée)</span>
+              </label>
+              <input
+                id="offer"
+                value={offer}
+                onChange={(e) => setOffer(e.target.value)}
+                placeholder="ex: refonte de sites web pour commerces locaux, création de logos, SEO..."
+                className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+                disabled={running}
+              />
+            </div>
+          </div>
+          <div className="flex flex-col justify-between gap-3 sm:items-end">
+            <div>
+              <label htmlFor="limit" className="mb-1 block text-sm font-medium">
+                Nb de sites
+              </label>
+              <input
+                id="limit"
+                type="number"
+                min={1}
+                max={20}
+                value={limit}
+                onChange={(e) => setLimit(Number(e.target.value))}
+                className="w-24 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+                disabled={running}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={running || !query.trim()}
+              className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {running ? "Recherche en cours..." : "Lancer la recherche"}
+            </button>
+          </div>
+        </div>
+
+        {progress && (
+          <div className="mt-4">
+            <div className="mb-1 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="truncate">{progress.label}</span>
+              <span>
+                {progress.done}/{progress.total}
+              </span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+              <div
+                className="h-full rounded-full bg-blue-600 transition-all duration-500"
+                style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <p className="mt-4 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+            {error}
+          </p>
+        )}
+      </form>
+
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <span className="text-sm text-zinc-500 dark:text-zinc-400">
+          {stats.total} prospect(s) · {stats.withEmail} avec email
+          {stats.avg !== null && ` · score moyen ${stats.avg}/100`}
+        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <input
+            value={textFilter}
+            onChange={(e) => setTextFilter(e.target.value)}
+            placeholder="Filtrer..."
+            className="rounded-lg border border-zinc-300 bg-transparent px-3 py-1.5 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as "tous" | ProspectStatus)}
+            className="rounded-lg border border-zinc-300 bg-transparent px-3 py-1.5 text-sm outline-none focus:border-blue-500 dark:border-zinc-700"
+          >
+            <option value="tous">Tous les statuts</option>
+            {STATUS_ORDER.map((s) => (
+              <option key={s} value={s}>
+                {STATUS_LABELS[s]}
+              </option>
+            ))}
+          </select>
+          <a
+            href="/api/export"
+            className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+          >
+            Export CSV
+          </a>
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-zinc-300 p-10 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+          Aucun prospect pour l&apos;instant. Lancez une recherche ci-dessus pour commencer à remplir votre pipeline.
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-zinc-200 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                <th className="px-4 py-3">Score</th>
+                <th className="px-4 py-3">Entreprise</th>
+                <th className="px-4 py-3">Contact</th>
+                <th className="px-4 py-3">Décideur</th>
+                <th className="px-4 py-3">Statut</th>
+                <th className="px-4 py-3"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((p) => (
+                <tr key={p.id} className="border-b border-zinc-100 last:border-0 dark:border-zinc-800">
+                  <td className="px-4 py-3">
+                    <span className={scoreStyle(p.score)}>{p.score !== null ? `${p.score}` : "—"}</span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="font-medium">{p.company_name}</div>
+                    <a
+                      href={p.website}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      {p.domain}
+                    </a>
+                  </td>
+                  <td className="px-4 py-3">
+                    {p.emails.length > 0 ? (
+                      <a href={`mailto:${p.emails[0]}`} className="text-xs hover:underline">
+                        {p.emails[0]}
+                      </a>
+                    ) : (
+                      <span className="text-xs text-zinc-400">—</span>
+                    )}
+                    {p.emails.length > 1 && (
+                      <span className="ml-1 text-xs text-zinc-400">+{p.emails.length - 1}</span>
+                    )}
+                    {p.phones[0] && (
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400">{p.phones[0]}</div>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    {p.decision_maker ? (
+                      <>
+                        <div className="text-xs font-medium">{p.decision_maker}</div>
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400">{p.decision_maker_role}</div>
+                      </>
+                    ) : (
+                      <span className="text-xs text-zinc-400">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <select
+                      value={p.status}
+                      onChange={(e) => updateStatus(p, e.target.value as ProspectStatus)}
+                      className={`rounded-md px-2 py-1 text-xs font-medium outline-none ${STATUS_STYLES[p.status]}`}
+                    >
+                      {STATUS_ORDER.map((s) => (
+                        <option key={s} value={s}>
+                          {STATUS_LABELS[s]}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      onClick={() => setSelected(p)}
+                      className="rounded-md px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950"
+                    >
+                      Détails
+                    </button>
+                    <button
+                      onClick={() => removeProspect(p.id)}
+                      className="rounded-md px-2 py-1 text-xs text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950"
+                    >
+                      Supprimer
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {selected && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setSelected(null)}
+        >
+          <div
+            className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-zinc-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-start justify-between">
+              <div>
+                <h2 className="text-xl font-bold">{selected.company_name}</h2>
+                <a
+                  href={selected.website}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sm text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  {selected.domain}
+                </a>
+              </div>
+              <div className="text-right">
+                <div className={`text-2xl ${scoreStyle(selected.score)}`}>
+                  {selected.score !== null ? `${selected.score}/100` : "Non scoré"}
+                </div>
+              </div>
+            </div>
+
+            {selected.description && (
+              <p className="mb-4 text-sm text-zinc-600 dark:text-zinc-300">{selected.description}</p>
+            )}
+
+            {selected.pitch && (
+              <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-900 dark:bg-blue-950">
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                    Accroche personnalisée
+                  </h3>
+                  <button
+                    onClick={() => copyPitch(selected.pitch!)}
+                    className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    {copied ? "Copié !" : "Copier"}
+                  </button>
+                </div>
+                <p className="text-sm">{selected.pitch}</p>
+              </div>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500">Emails</h3>
+                {selected.emails.length > 0 ? (
+                  <ul className="text-sm">
+                    {selected.emails.map((e) => (
+                      <li key={e}>
+                        <a href={`mailto:${e}`} className="text-blue-600 hover:underline dark:text-blue-400">
+                          {e}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-zinc-400">Aucun email trouvé</p>
+                )}
+                <h3 className="mb-1 mt-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">Téléphones</h3>
+                {selected.phones.length > 0 ? (
+                  <ul className="text-sm">
+                    {selected.phones.map((t) => (
+                      <li key={t}>{t}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-zinc-400">Aucun téléphone trouvé</p>
+                )}
+                <h3 className="mb-1 mt-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">Réseaux sociaux</h3>
+                <div className="flex flex-wrap gap-2">
+                  {(["linkedin", "instagram", "twitter", "facebook"] as const).map(
+                    (network) =>
+                      selected.socials[network] && (
+                        <a
+                          key={network}
+                          href={selected.socials[network]}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded-md bg-zinc-100 px-2 py-1 text-xs font-medium hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"
+                        >
+                          {network === "twitter" ? "X/Twitter" : network.charAt(0).toUpperCase() + network.slice(1)}
+                        </a>
+                      )
+                  )}
+                  {!selected.socials.linkedin &&
+                    !selected.socials.instagram &&
+                    !selected.socials.twitter &&
+                    !selected.socials.facebook && <p className="text-sm text-zinc-400">Aucun</p>}
+                </div>
+              </div>
+              <div>
+                {selected.decision_maker && (
+                  <>
+                    <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500">Décideur</h3>
+                    <p className="text-sm">
+                      {selected.decision_maker}
+                      {selected.decision_maker_role && (
+                        <span className="text-zinc-500 dark:text-zinc-400"> — {selected.decision_maker_role}</span>
+                      )}
+                    </p>
+                  </>
+                )}
+                {selected.services.length > 0 && (
+                  <>
+                    <h3 className="mb-1 mt-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">Services</h3>
+                    <div className="flex flex-wrap gap-1">
+                      {selected.services.map((s) => (
+                        <span
+                          key={s}
+                          className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs dark:bg-zinc-800"
+                        >
+                          {s}
+                        </span>
+                      ))}
+                    </div>
+                  </>
+                )}
+                {selected.company_size && (
+                  <>
+                    <h3 className="mb-1 mt-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">Taille</h3>
+                    <p className="text-sm">{selected.company_size}</p>
+                  </>
+                )}
+                {selected.signals.length > 0 && (
+                  <>
+                    <h3 className="mb-1 mt-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                      Signaux d&apos;opportunité
+                    </h3>
+                    <ul className="list-inside list-disc text-sm text-zinc-600 dark:text-zinc-300">
+                      {selected.signals.map((s) => (
+                        <li key={s}>{s}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <button
+              onClick={() => setSelected(null)}
+              className="mt-6 w-full rounded-lg border border-zinc-300 py-2 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+            >
+              Fermer
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

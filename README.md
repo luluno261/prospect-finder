@@ -2,16 +2,47 @@
 
 Application web de génération de prospects pour freelances et agences : recherche d'entreprises par secteur et zone géographique, extraction des coordonnées de contact (email, téléphone, décisionnaire, réseaux sociaux) et qualification automatique par IA.
 
+## Fonctionnement
+
+1. **Recherche** — saisissez une requête (`secteur + ville/niche`, ex. « agences immobilières à Bordeaux ») ; l'app interroge [Firecrawl](https://www.firecrawl.dev) pour trouver les sites des entreprises correspondantes.
+2. **Extraction des contacts** — pour chaque site, extraction structurée (pages accueil + `/contact`) : emails, téléphones, nom et fonction du décideur, réseaux sociaux, services, taille et signaux d'opportunité (recrutement, site vieillissant, ...).
+3. **Qualification IA** — un score de pertinence 0-100 et un message d'approche personnalisé sont générés via l'API Mistral, à partir de votre offre.
+4. **Pipeline** — suivez chaque prospect (Nouveau / Contacté / Gagné / Perdu), filtrez, consultez la fiche détaillée et exportez tout en CSV pour votre outil d'emailing.
+
 ## Stack
 
 - Next.js (App Router, TypeScript, Tailwind CSS)
-- [Firecrawl](https://www.firecrawl.dev) pour la recherche web et l'extraction des contacts
-- API Mistral pour le scoring et les messages d'approche personnalisés
+- Firecrawl (`/search`, `/scrape` avec extraction JSON) pour la collecte
+- API Mistral pour le scoring et les accroches
+- Stockage : fichier JSON local (`data/prospects.json`), sans dépendance externe
 
 ## Démarrage
 
 ```bash
 npm install
-cp .env.example .env.local   # renseigner FIRECRAWL_API_KEY et MISTRAL_API_KEY
+cp .env.example .env.local   # renseigner FIRECRAWL_API_KEY (et MISTRAL_API_KEY)
 npm run dev
 ```
+
+Ouvrez [http://localhost:3000](http://localhost:3000).
+
+## Clés API
+
+| Variable | Service | Rôle |
+| --- | --- | --- |
+| `FIRECRAWL_API_KEY` | [firecrawl.dev](https://www.firecrawl.dev) | Recherche + extraction (plan gratuit : 1 000 crédits/mois, ~5 crédits par page extraite) |
+| `MISTRAL_API_KEY` | [console.mistral.ai](https://console.mistral.ai) | Score + accroche personnalisée (optionnelle : sans elle, la collecte fonctionne sans qualification) |
+
+## Coût par recherche
+
+Une recherche de 10 sites coûte environ 10 crédits (recherche) + 50 à 100 crédits (extraction, 1 à 2 pages par site), soit ~6 à 11 crédits par prospect. Le plan gratuit couvre donc environ 100 à 150 prospects par mois ; le plan Hobby (5 000 crédits) en couvre environ 500.
+
+## Hébergement
+
+N'importe quelle plateforme Node.js : Vercel, Railway, Render, VPS... Le stockage étant un fichier local, utilisez un volume persistant si la plateforme recycle le système de fichiers, ou remplacez `src/lib/store.ts` par une base de données.
+
+## Limites à connaître
+
+- Seules les informations **publiquement visibles** sur les sites sont collectées ; l'app n'invente rien (extraction guidée par consigne stricte anti-invention).
+- Le scraping respecte les mécanismes standards de Firecrawl (robots.txt, rendu JS, anti-bot).
+- Respectez le RGPD pour toute prospection par email : intérêt légitime, mention de désinscription, BDD déclarée.

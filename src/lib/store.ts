@@ -1,0 +1,94 @@
+import { promises as fs } from "fs";
+import path from "path";
+import { randomUUID } from "crypto";
+import type { Prospect, ProspectStatus } from "./types";
+
+const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_FILE = path.join(DATA_DIR, "prospects.json");
+
+async function readAll(): Promise<Prospect[]> {
+  try {
+    const raw = await fs.readFile(DATA_FILE, "utf-8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Prospect[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeAll(prospects: Prospect[]): Promise<void> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.writeFile(DATA_FILE, JSON.stringify(prospects, null, 2), "utf-8");
+}
+
+export async function listProspects(): Promise<Prospect[]> {
+  const prospects = await readAll();
+  return prospects.sort((a, b) => {
+    const scoreA = a.score ?? -1;
+    const scoreB = b.score ?? -1;
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    return b.created_at.localeCompare(a.created_at);
+  });
+}
+
+export async function findProspectByDomain(domain: string): Promise<Prospect | undefined> {
+  const prospects = await readAll();
+  return prospects.find((p) => p.domain === domain);
+}
+
+export interface NewProspectInput {
+  company_name: string;
+  website: string;
+  description: string;
+  emails: string[];
+  phones: string[];
+  decision_maker: string;
+  decision_maker_role: string;
+  socials: Prospect["socials"];
+  services: string[];
+  company_size: string;
+  signals: string[];
+  score: number | null;
+  pitch: string | null;
+}
+
+export async function addProspect(input: NewProspectInput): Promise<Prospect> {
+  const prospects = await readAll();
+  const domain = new URL(input.website).hostname.replace(/^www\./, "");
+  const prospect: Prospect = {
+    id: randomUUID(),
+    domain,
+    status: "nouveau",
+    notes: "",
+    created_at: new Date().toISOString(),
+    ...input,
+  };
+  prospects.push(prospect);
+  await writeAll(prospects);
+  return prospect;
+}
+
+export async function updateProspect(
+  id: string,
+  patch: Partial<Pick<Prospect, "status" | "notes" | "score" | "pitch">>
+): Promise<Prospect | undefined> {
+  const prospects = await readAll();
+  const index = prospects.findIndex((p) => p.id === id);
+  if (index === -1) return undefined;
+  if (patch.status !== undefined) {
+    const valid: ProspectStatus[] = ["nouveau", "contacte", "gagne", "perdu"];
+    if (!valid.includes(patch.status)) return undefined;
+  }
+  const updated = { ...prospects[index], ...patch };
+  prospects[index] = updated;
+  await writeAll(prospects);
+  return updated;
+}
+
+export async function deleteProspect(id: string): Promise<boolean> {
+  const prospects = await readAll();
+  const next = prospects.filter((p) => p.id !== id);
+  if (next.length === prospects.length) return false;
+  await writeAll(next);
+  return true;
+}
