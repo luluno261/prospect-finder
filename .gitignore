@@ -42,3 +42,6 @@ next-env.d.ts
 
 # local prospect data
 /data/*.json
+
+# exception : le modele de configuration doit etre versionne
+!.env.example
