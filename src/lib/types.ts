@@ -25,6 +25,11 @@ export interface Prospect {
   pitch: string | null;
   audit_score: number | null;
   audit_issues: string[];
+  social_score: number | null;
+  social_issues: string[];
+  ads_score: number | null;
+  ads_issues: string[];
+  ads_pixels: string[];
   status: ProspectStatus;
   notes: string;
   created_at: string;

@@ -152,9 +152,11 @@ export default function Home() {
   const stats = useMemo(() => {
     const withEmail = prospects.filter((p) => p.emails.length > 0).length;
     const opportunities = prospects.filter((p) => p.audit_score !== null && p.audit_score < 55).length;
+    const socialOpps = prospects.filter((p) => p.social_score !== null && p.social_score < 40).length;
+    const adsOpps = prospects.filter((p) => p.ads_score !== null && p.ads_score <= 20).length;
     const scored = prospects.filter((p) => p.score !== null);
     const avg = scored.length ? Math.round(scored.reduce((s, p) => s + (p.score ?? 0), 0) / scored.length) : null;
-    return { total: prospects.length, withEmail, opportunities, avg };
+    return { total: prospects.length, withEmail, opportunities, socialOpps, adsOpps, avg };
   }, [prospects]);
 
   const selectedMetier = METIERS.find((m) => m.id === metierId);
@@ -359,7 +361,8 @@ export default function Home() {
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className="text-sm text-zinc-500 dark:text-zinc-400">
-          {stats.total} prospect(s) · {stats.withEmail} avec email · {stats.opportunities} site(s) à retravailler
+          {stats.total} prospect(s) · {stats.withEmail} avec email · {stats.opportunities} site(s) à retravailler ·{" "}
+          {stats.socialOpps} sans réseaux sociaux actifs · {stats.adsOpps} sans publicité tracking
           {stats.avg !== null && ` · score moyen ${stats.avg}/100`}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -410,7 +413,7 @@ export default function Home() {
                 <th className="px-4 py-3">Score IA</th>
                 <th className="px-4 py-3">Entreprise</th>
                 <th className="px-4 py-3">Contact</th>
-                <th className="px-4 py-3">Site web</th>
+                <th className="px-4 py-3">Audits</th>
                 <th className="px-4 py-3">Statut</th>
                 <th className="px-4 py-3"></th>
               </tr>
@@ -450,19 +453,37 @@ export default function Home() {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <span
-                        title={p.audit_issues.join("\n")}
-                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${auditStyle(p.audit_score)}`}
-                      >
-                        {p.audit_score !== null ? `Qualité site ${p.audit_score}/100` : "Non audité"}
-                        {opportunity && <span title="Site à retravailler : bonne opportunité">🎯</span>}
-                      </span>
-                      {p.audit_issues.length > 0 && (
-                        <div className="mt-1 max-w-52 truncate text-xs text-zinc-500 dark:text-zinc-400" title={p.audit_issues.join(" · ")}>
-                          {p.audit_issues[0]}
-                          {p.audit_issues.length > 1 && ` +${p.audit_issues.length - 1}`}
-                        </div>
-                      )}
+                      <div className="flex flex-col gap-1">
+                        <span
+                          title={p.audit_issues.join("\n")}
+                          className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${auditStyle(p.audit_score)}`}
+                        >
+                          {p.audit_score !== null ? `Site ${p.audit_score}/100` : "Site non audité"}
+                          {opportunity && <span title="Site à retravailler : bonne opportunité">🎯</span>}
+                        </span>
+                        <span
+                          title={p.social_issues.join("\n")}
+                          className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${auditStyle(p.social_score)}`}
+                        >
+                          {p.social_score !== null ? `Social ${p.social_score}/100` : "Social non audité"}
+                          {p.social_score !== null && p.social_score < 40 && (
+                            <span title="Peu ou pas de réseaux sociaux : opportunité community management">🎯</span>
+                          )}
+                        </span>
+                        <span
+                          title={
+                            p.ads_pixels.length > 0
+                              ? `Pixels détectés : ${p.ads_pixels.join(", ")}`
+                              : (p.ads_issues.join("\n") || undefined)
+                          }
+                          className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${auditStyle(p.ads_score)}`}
+                        >
+                          {p.ads_score !== null ? `Pub ${p.ads_score}/100` : "Pub non audité"}
+                          {p.ads_score !== null && p.ads_score <= 20 && (
+                            <span title="Aucun tracking publicitaire détecté : opportunité traffic manager">🎯</span>
+                          )}
+                        </span>
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       <select
@@ -549,26 +570,67 @@ export default function Home() {
               </div>
             )}
 
-            <div className="mb-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                  Audit du site web
-                </h3>
-                <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${auditStyle(selected.audit_score)}`}>
-                  {selected.audit_score !== null ? `${selected.audit_score}/100` : "Non audité"}
-                </span>
+            <div className="mb-4 grid gap-4 sm:grid-cols-3">
+              <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Site web</h3>
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${auditStyle(selected.audit_score)}`}>
+                    {selected.audit_score !== null ? `${selected.audit_score}/100` : "N/A"}
+                  </span>
+                </div>
+                {selected.audit_issues.length > 0 ? (
+                  <ul className="list-inside list-disc text-xs text-zinc-600 dark:text-zinc-300">
+                    {selected.audit_issues.map((issue) => (
+                      <li key={issue}>{issue}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">Aucun problème détecté.</p>
+                )}
               </div>
-              {selected.audit_issues.length > 0 ? (
-                <ul className="list-inside list-disc text-sm text-zinc-600 dark:text-zinc-300">
-                  {selected.audit_issues.map((issue) => (
-                    <li key={issue}>{issue}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-zinc-500 dark:text-zinc-400">
-                  Aucun problème détecté : site de bonne qualité.
-                </p>
-              )}
+              <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Réseaux sociaux</h3>
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${auditStyle(selected.social_score)}`}>
+                    {selected.social_score !== null ? `${selected.social_score}/100` : "N/A"}
+                  </span>
+                </div>
+                {selected.social_issues.length > 0 ? (
+                  <ul className="list-inside list-disc text-xs text-zinc-600 dark:text-zinc-300">
+                    {selected.social_issues.map((issue) => (
+                      <li key={issue}>{issue}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">Présence sociale complète.</p>
+                )}
+              </div>
+              <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Publicité</h3>
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${auditStyle(selected.ads_score)}`}>
+                    {selected.ads_score !== null ? `${selected.ads_score}/100` : "N/A"}
+                  </span>
+                </div>
+                {selected.ads_pixels.length > 0 ? (
+                  <div className="mb-2 flex flex-wrap gap-1">
+                    {selected.ads_pixels.map((pixel) => (
+                      <span key={pixel} className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs dark:bg-zinc-800">
+                        {pixel}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">Aucun pixel détecté.</p>
+                )}
+                {selected.ads_issues.length > 0 && (
+                  <ul className="list-inside list-disc text-xs text-zinc-600 dark:text-zinc-300">
+                    {selected.ads_issues.map((issue) => (
+                      <li key={issue}>{issue}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">

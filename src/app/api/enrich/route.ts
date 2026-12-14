@@ -63,6 +63,11 @@ export async function POST(request: Request) {
     pitch: qualification?.pitch ?? null,
     audit_score: contact.audit.score,
     audit_issues: contact.audit.issues,
+    social_score: contact.social_audit.score,
+    social_issues: contact.social_audit.issues,
+    ads_score: contact.ads_audit.score,
+    ads_issues: contact.ads_audit.issues,
+    ads_pixels: contact.ads_audit.pixels,
   });
 
   const response: EnrichResponseBody = {

@@ -34,6 +34,83 @@ function clamp(n: number): number {
   return Math.max(0, Math.min(100, Math.round(n)));
 }
 
+export interface SocialAudit {
+  score: number;
+  issues: string[];
+  profiles_found: number;
+}
+
+export interface AdsAudit {
+  score: number | null;
+  issues: string[];
+  pixels: string[];
+}
+
+export function socialAudit(
+  socials: { linkedin: string; instagram: string; twitter: string; facebook: string },
+  socialFeedOnSite: boolean
+): SocialAudit {
+  const issues: string[] = [];
+  const profiles: string[] = [];
+
+  if (socials.instagram) profiles.push("Instagram");
+  else issues.push("Aucun profil Instagram détecté");
+  if (socials.facebook) profiles.push("Facebook");
+  else issues.push("Aucune page Facebook détectée");
+  if (socials.linkedin) profiles.push("LinkedIn");
+  else issues.push("Aucun profil LinkedIn détecté");
+
+  let score = profiles.length * 20;
+  if (profiles.length >= 2) score += 10;
+  if (socialFeedOnSite) score += 10;
+
+  if (profiles.length === 0) {
+    issues.length = 0;
+    issues.push("Aucun réseau social détecté : visibilité sociale nulle");
+    score = 0;
+  } else if (profiles.length === 1) {
+    issues.push("Présence sociale minimale (une seule plateforme)");
+  } else if (!socialFeedOnSite) {
+    issues.push("Contenu social non intégré au site (pas de flux ni de liens visibles)");
+  }
+
+  return { score: clamp(score), issues, profiles_found: profiles.length };
+}
+
+export function adsAudit(html: string | null): AdsAudit {
+  if (html === null) return { score: null, issues: [], pixels: [] };
+  const lower = html.toLowerCase();
+  const pixels: string[] = [];
+
+  if (/connect\.facebook\.net|fbq\(|fbevents\.js/.test(lower)) pixels.push("Meta Pixel");
+  if (/googleadservices\.com|googletagmanager\.com|gtag\(|google-analytics\.com/.test(lower)) {
+    pixels.push("Google Analytics/GTM/Ads");
+  }
+  if (/analytics\.tiktok\.com/.test(lower)) pixels.push("TikTok Pixel");
+  if (/snap\.licdn\.com/.test(lower)) pixels.push("LinkedIn Insight Tag");
+  if (/bat\.bing\.com|uetq\b/.test(lower)) pixels.push("Microsoft/Bing UET");
+
+  const issues: string[] = [];
+  const hasAnalytics = pixels.some((p) => p.startsWith("Google"));
+  const hasSocialPixel = pixels.some((p) => p !== "Google Analytics/GTM/Ads");
+
+  let score: number;
+  if (pixels.length === 0) {
+    score = 20;
+    issues.push("Aucun pixel publicitaire ni outil de tracking détecté : campagne Meta/Google improbable");
+  } else if (!hasSocialPixel) {
+    score = 55;
+    issues.push("Analytics présent mais aucun pixel social détecté : pas de campagne Meta/TikTok visible");
+  } else if (!hasAnalytics) {
+    score = 70;
+    issues.push("Pixel social détecté mais pas de mesure d'audience (Google Analytics/GTM)");
+  } else {
+    score = 90;
+  }
+
+  return { score, issues, pixels };
+}
+
 export function auditSite(input: AuditInput): SiteAudit {
   const issues = new Set<string>();
   const outdated = new Set<string>();

@@ -1,5 +1,5 @@
 import type { SearchSite } from "./types";
-import { auditSite, type SiteAudit } from "./audit";
+import { adsAudit, auditSite, socialAudit, type AdsAudit, type SiteAudit, type SocialAudit } from "./audit";
 
 const FIRECRAWL_API = "https://api.firecrawl.dev/v2";
 
@@ -78,6 +78,10 @@ const CONTACT_SCHEMA = {
       items: { type: "string" },
       description: "Problèmes de qualité du site web observés (ex: design des années 2010, pas de photos, menu cassé, contenu obsolète, pas de bouton de contact). Tableau vide si le site est de bonne qualité.",
     },
+    social_feed_on_site: {
+      type: "boolean",
+      description: "Vrai si la page intègre du contenu de réseaux sociaux (flux Instagram/Facebook intégré, icônes de réseaux sociaux bien visibles, derniers posts affichés).",
+    },
   },
   required: [
     "company_name",
@@ -95,6 +99,7 @@ const CONTACT_SCHEMA = {
     "buying_signals",
     "website_outdated",
     "website_issues",
+    "social_feed_on_site",
   ],
 } as const;
 
@@ -159,6 +164,7 @@ interface ScrapedJson {
   buying_signals?: string[];
   website_outdated?: boolean;
   website_issues?: string[];
+  social_feed_on_site?: boolean;
 }
 
 async function scrapeJson(url: string): Promise<ScrapeResult | null> {
@@ -194,6 +200,8 @@ export interface ContactData extends ScrapedJson {
   emails_found: boolean;
   pages_scraped: number;
   audit: SiteAudit;
+  social_audit: SocialAudit;
+  ads_audit: AdsAudit;
 }
 
 export async function extractContactData(siteUrl: string): Promise<ContactData> {
@@ -239,5 +247,15 @@ export async function extractContactData(siteUrl: string): Promise<ContactData> 
     emails_found: finalEmails.length > 0,
     pages_scraped: pages,
     audit,
+    social_audit: socialAudit(
+      {
+        linkedin: merged.linkedin_url ?? "",
+        instagram: merged.instagram_url ?? "",
+        twitter: merged.twitter_url ?? "",
+        facebook: merged.facebook_url ?? "",
+      },
+      merged.social_feed_on_site ?? false
+    ),
+    ads_audit: adsAudit(home?.html ?? null),
   };
 }

@@ -52,6 +52,11 @@ export interface NewProspectInput {
   pitch: string | null;
   audit_score: number | null;
   audit_issues: string[];
+  social_score: number | null;
+  social_issues: string[];
+  ads_score: number | null;
+  ads_issues: string[];
+  ads_pixels: string[];
 }
 
 export async function addProspect(input: NewProspectInput): Promise<Prospect> {
@@ -92,6 +97,11 @@ function migrate(p: Prospect): Prospect {
     ...p,
     audit_score: p.audit_score ?? null,
     audit_issues: p.audit_issues ?? [],
+    social_score: p.social_score ?? null,
+    social_issues: p.social_issues ?? [],
+    ads_score: p.ads_score ?? null,
+    ads_issues: p.ads_issues ?? [],
+    ads_pixels: p.ads_pixels ?? [],
   };
 }
 
