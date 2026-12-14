@@ -3,7 +3,7 @@ import { adsAudit, auditSite, socialAudit, type AdsAudit, type SiteAudit, type S
 
 const FIRECRAWL_API = "https://api.firecrawl.dev/v2";
 
-const EXCLUDED_DOMAINS = [
+const ALWAYS_EXCLUDED_DOMAINS = [
   "linkedin.com",
   "facebook.com",
   "instagram.com",
@@ -12,14 +12,27 @@ const EXCLUDED_DOMAINS = [
   "youtube.com",
   "wikipedia.org",
   "google.com",
-  "yelp.com",
-  "tripadvisor.com",
-  "pagesjaunes.fr",
   "pinterest.com",
   "tiktok.com",
   "github.com",
   "medium.com",
   "reddit.com",
+];
+
+const AGGREGATOR_DOMAINS = [
+  "tripadvisor.com",
+  "yelp.com",
+  "pagesjaunes.fr",
+  "booking.com",
+  "expedia.com",
+  "hotels.com",
+  "airbnb.com",
+  "leboncoin.fr",
+  "trivago.com",
+  "thefork.fr",
+  "lafourchette.com",
+  "michelin.fr",
+  "solocal.com",
 ];
 
 const CONTACT_SCHEMA = {
@@ -118,6 +131,10 @@ export function domainFromUrl(url: string): string {
   return new URL(url).hostname.replace(/^www\./, "");
 }
 
+function isAggregator(domain: string): boolean {
+  return AGGREGATOR_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
+}
+
 export async function searchSites(query: string, limit: number): Promise<SearchSite[]> {
   const res = await fetch(`${FIRECRAWL_API}/search`, {
     method: "POST",
@@ -131,15 +148,21 @@ export async function searchSites(query: string, limit: number): Promise<SearchS
   const payload = await res.json();
   const results: { url: string; title?: string; description?: string }[] = payload?.data ?? [];
   return results
-    .filter((r) => {
+    .map((r) => {
+      let aggregator = false;
+      let keep = false;
       try {
         const domain = domainFromUrl(r.url);
-        return !EXCLUDED_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
+        keep = !ALWAYS_EXCLUDED_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
+        aggregator = isAggregator(domain);
       } catch {
-        return false;
+        keep = false;
       }
+      return keep
+        ? { url: r.url, title: r.title ?? "", description: r.description ?? "", aggregator }
+        : null;
     })
-    .map((r) => ({ url: r.url, title: r.title ?? "", description: r.description ?? "" }));
+    .filter((s): s is SearchSite => s !== null);
 }
 
 interface ScrapeResult {

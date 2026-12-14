@@ -3,10 +3,41 @@ import { searchSites } from "@/lib/firecrawl";
 import { buildQueries, getMetier } from "@/lib/metiers";
 import { generateQueries } from "@/lib/query-gen";
 import { domainFromUrl } from "@/lib/firecrawl";
+import type { SearchSite } from "@/lib/types";
 
 export const maxDuration = 120;
 
 const MAX_CITIES = 3;
+
+interface Partition {
+  direct: Map<string, SearchSite>;
+  aggregator: Map<string, SearchSite>;
+}
+
+function partition(sites: SearchSite[]): Partition {
+  const result: Partition = { direct: new Map(), aggregator: new Map() };
+  for (const site of sites) {
+    try {
+      const domain = domainFromUrl(site.url);
+      const target = site.aggregator ? result.aggregator : result.direct;
+      if (!target.has(domain)) target.set(domain, site);
+    } catch {
+      // URL invalide: ignorée
+    }
+  }
+  return result;
+}
+
+function pickSites(part: Partition, limit: number): SearchSite[] {
+  return [...part.direct.values(), ...part.aggregator.values()].slice(0, limit);
+}
+
+async function runQueries(queries: string[], perQueryLimit: number): Promise<SearchSite[]> {
+  const settled = await Promise.allSettled(
+    queries.map((q) => searchSites(q, perQueryLimit))
+  );
+  return settled.flatMap((outcome) => (outcome.status === "fulfilled" ? outcome.value : []));
+}
 
 export async function POST(request: Request) {
   if (!process.env.FIRECRAWL_API_KEY) {
@@ -16,7 +47,14 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: { metierId?: string; target?: string; city?: string; cities?: string[]; query?: string; limit?: number };
+  let body: {
+    metierId?: string;
+    target?: string;
+    city?: string;
+    cities?: string[];
+    query?: string;
+    limit?: number;
+  };
   try {
     body = await request.json();
   } catch {
@@ -28,7 +66,10 @@ export async function POST(request: Request) {
   const singleCity = body.city?.trim() || cities[0] || "";
   const cityList = cities.length > 0 ? cities : singleCity ? [singleCity] : [];
 
-  let queries: string[];
+  let primaryQueries: string[];
+  let fallbackQueries: string[];
+  let label: string;
+
   if (body.metierId) {
     const metier = getMetier(body.metierId);
     if (!metier) {
@@ -37,21 +78,28 @@ export async function POST(request: Request) {
     if (cityList.length === 0) {
       return NextResponse.json({ error: "Indiquez au moins une ville ou zone." }, { status: 400 });
     }
-    queries = cityList.flatMap((city) => buildQueries(metier, city, cityList.length > 1 ? 1 : 2));
+    label = metier.label;
+    primaryQueries = cityList.flatMap((city) => buildQueries(metier, city, cityList.length > 1 ? 1 : 2));
+    fallbackQueries = cityList.flatMap((city) => [
+      `${metier.label.toLowerCase()} ${city}`,
+      `${metier.label.toLowerCase()} ${city} contact`,
+    ]);
   } else if ((body.target ?? "").trim()) {
     const target = (body.target ?? "").trim();
+    label = target;
     const generated = await generateQueries(target, cityList);
     if (generated) {
-      queries = generated.flatMap((q) =>
-        cityList.length > 0
-          ? cityList.map((city) => q.replace(/\{ville\}/g, city))
-          : [q]
+      primaryQueries = generated.flatMap((q) =>
+        cityList.length > 0 ? cityList.map((city) => q.replace(/\{ville\}/g, city)) : [q]
       );
     } else if (cityList.length > 0) {
-      queries = cityList.flatMap((city) => [`${target} ${city}`, `${target} site officiel ${city}`]);
+      primaryQueries = cityList.flatMap((city) => [`${target} ${city}`, `${target} site officiel ${city}`]);
     } else {
-      queries = [target, `${target} site officiel`];
+      primaryQueries = [target, `${target} site officiel`];
     }
+    fallbackQueries = cityList.length > 0
+      ? cityList.flatMap((city) => [`${target} ${city}`, target])
+      : [target];
   } else {
     const query = (body.query ?? "").trim();
     if (!query) {
@@ -60,37 +108,45 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    queries = [query];
+    label = query;
+    primaryQueries = [query];
+    fallbackQueries = [query.replace(/site officiel/gi, "").trim(), query.split(" ").slice(0, 3).join(" ")];
   }
 
+  const tried: string[] = [];
   try {
-    const settled = await Promise.allSettled(
-      queries.map((q) => searchSites(q, Math.ceil(limit / queries.length) + 1))
-    );
-    const byDomain = new Map<string, { url: string; title: string; description: string }>();
-    for (const outcome of settled) {
-      if (outcome.status !== "fulfilled") continue;
-      for (const site of outcome.value) {
-        try {
-          const domain = domainFromUrl(site.url);
-          if (!byDomain.has(domain)) {
-            byDomain.set(domain, site);
-          }
-        } catch {
-          // URL invalide: ignorée
-        }
+    const perQuery = Math.ceil(limit / Math.min(primaryQueries.length, 6)) + 2;
+    const part1 = partition(await runQueries(primaryQueries, perQuery));
+    tried.push(...primaryQueries);
+    let sites = pickSites(part1, limit);
+
+    if (sites.length < Math.min(limit, 3)) {
+      const part2 = partition(await runQueries(fallbackQueries, Math.ceil(limit / 2)));
+      tried.push(...fallbackQueries);
+      for (const [domain, site] of part2.direct) {
+        if (!part1.direct.has(domain) && !part1.aggregator.has(domain)) part1.direct.set(domain, site);
       }
+      for (const [domain, site] of part2.aggregator) {
+        if (!part1.direct.has(domain) && !part1.aggregator.has(domain)) part1.aggregator.set(domain, site);
+      }
+      sites = pickSites(part1, limit);
     }
-    const sites = [...byDomain.values()].slice(0, limit);
+
     if (sites.length === 0) {
       return NextResponse.json({
         sites,
-        queries,
-        error:
-          "Aucun site trouvé pour cette recherche. Essayez une autre ville ou un autre métier.",
+        queries: tried,
+        error: `Aucun site trouvé pour « ${label} ». Requêtes essayées : ${tried
+          .slice(0, 6)
+          .join(" · ")}. Essayez une formulation plus large ou une autre zone.`,
       });
     }
-    return NextResponse.json({ sites, queries });
+
+    return NextResponse.json({
+      sites,
+      queries: tried,
+      aggregator_count: sites.filter((s) => s.aggregator).length,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Erreur inconnue";
     return NextResponse.json({ error: `Recherche impossible: ${message}` }, { status: 502 });

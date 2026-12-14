@@ -81,6 +81,7 @@ export interface SearchSite {
   url: string;
   title: string;
   description: string;
+  aggregator: boolean;
 }
 
 export interface SearchRequestBody {

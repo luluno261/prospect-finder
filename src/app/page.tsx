@@ -56,6 +56,19 @@ function auditPriority(offer: string): AuditKey[] {
   return ["audit", "social", "ads"];
 }
 
+function Spinner({ className }: { className?: string }) {
+  return (
+    <svg className={`animate-spin ${className ?? ""}`} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+      />
+    </svg>
+  );
+}
+
 export default function Home() {
   const [mode, setMode] = useState<"cible" | "libre">("cible");
   const [metierId, setMetierId] = useState<string | null>(null);
@@ -185,9 +198,24 @@ export default function Home() {
       if (!searchRes.ok) throw new Error(searchData.error || "Recherche impossible");
       const sites: SearchSite[] = searchData.sites;
       if (sites.length === 0) {
-        setError(searchData.error || "Aucun site trouvé pour cette recherche.");
+        setError(
+          `${searchData.error || "Aucun site trouvé pour cette recherche."}${
+            searchData.queries?.length
+              ? ` — Requêtes essayées : ${searchData.queries.slice(0, 4).join(" · ")}`
+              : ""
+          }`
+        );
+        setProgress(null);
         return;
       }
+      setProgress({
+        done: 0,
+        total: sites.length,
+        label:
+          searchData.aggregator_count > 0
+            ? `${sites.length} sites trouvés (dont ${searchData.aggregator_count} annuaire(s)/plateforme(s)) — analyse en cours...`
+            : `${sites.length} sites trouvés — analyse en cours...`,
+      });
 
       const emailsFound = await analyzeBatch(sites, offer);
       setProgress({
@@ -465,8 +493,9 @@ export default function Home() {
               <button
                 type="submit"
                 disabled={running || (!target.trim() && !metierId)}
-                className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
               >
+                {running && <Spinner className="h-4 w-4" />}
                 {running ? "Recherche..." : "Trouver des prospects"}
               </button>
             </div>
@@ -507,8 +536,9 @@ export default function Home() {
               <button
                 type="submit"
                 disabled={running || !query.trim()}
-                className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
               >
+                {running && <Spinner className="h-4 w-4" />}
                 {running ? "Recherche..." : "Lancer la recherche"}
               </button>
             </div>
@@ -530,17 +560,22 @@ export default function Home() {
         </div>
 
         {progress && (
-          <div className="mt-4">
+          <div className="fade-up mt-4">
             <div className="mb-1 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-              <span className="truncate">{progress.label}</span>
+              <span className="flex items-center gap-2">
+                <Spinner className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                <span className="truncate">{progress.label}</span>
+              </span>
               <span>
                 {progress.done}/{progress.total}
               </span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
               <div
-                className="h-full rounded-full bg-blue-600 transition-all duration-500"
-                style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }}
+                className={`h-full rounded-full bg-blue-600 transition-all duration-500 progress-stripes ${
+                  progress.done >= progress.total && progress.total > 0 ? "opacity-0" : ""
+                }`}
+                style={{ width: `${progress.total ? Math.max((progress.done / progress.total) * 100, 4) : 4}%` }}
               />
             </div>
           </div>
@@ -605,9 +640,26 @@ export default function Home() {
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {running ? (
+        <div className="fade-up space-y-2" aria-hidden="true">
+          {[0, 1, 2].map((i) => (
+            <div
+              key={i}
+              className="flex h-16 items-center gap-4 rounded-xl border border-zinc-200 bg-white px-4 dark:border-zinc-800 dark:bg-zinc-900"
+              style={{ animation: `fade-up 0.4s ease-out ${i * 0.12}s both` }}
+            >
+              <div className="h-8 w-8 animate-pulse rounded-full bg-zinc-200 dark:bg-zinc-800" />
+              <div className="flex-1 space-y-2">
+                <div className="h-3 w-1/3 animate-pulse rounded bg-zinc-200 dark:bg-zinc-800" />
+                <div className="h-3 w-1/2 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800/60" />
+              </div>
+              <div className="h-6 w-24 animate-pulse rounded bg-zinc-200 dark:bg-zinc-800" />
+            </div>
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-300 p-10 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-          Aucun prospect pour l&apos;instant. Choisissez un métier ci-dessus pour remplir votre pipeline.
+          Aucun prospect pour l&apos;instant. Décrivez vos cibles ci-dessus pour remplir votre pipeline.
         </div>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
