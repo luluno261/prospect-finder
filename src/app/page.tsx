@@ -43,9 +43,39 @@ export default function Home() {
   const [textFilter, setTextFilter] = useState("");
   const [sortBy, setSortBy] = useState<"score" | "audit">("score");
   const [selected, setSelected] = useState<Prospect | null>(null);
-  const [copied, setCopied] = useState(false);
   const [deepLoading, setDeepLoading] = useState<SocialNetwork | null>(null);
   const [deepError, setDeepError] = useState<string | null>(null);
+  const [msgLoading, setMsgLoading] = useState(false);
+  const [msgError, setMsgError] = useState<string | null>(null);
+  const [msgChannel, setMsgChannel] = useState<"email" | "instagram" | "linkedin" | "phone">("email");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  function copyText(text: string, key: string) {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  }
+
+  async function generateMessages() {
+    if (!selected || msgLoading) return;
+    setMsgLoading(true);
+    setMsgError(null);
+    try {
+      const res = await fetch("/api/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prospect_id: selected.id, offer }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Génération impossible");
+      setSelected(data.prospect);
+      setProspects((prev) => prev.map((p) => (p.id === data.prospect.id ? data.prospect : p)));
+    } catch (err) {
+      setMsgError(err instanceof Error ? err.message : "Erreur inconnue");
+    } finally {
+      setMsgLoading(false);
+    }
+  }
 
   async function analyzeSocial(network: SocialNetwork) {
     if (!selected || deepLoading) return;
@@ -185,9 +215,7 @@ export default function Home() {
   const selectedMetier = METIERS.find((m) => m.id === metierId);
 
   function copyPitch(pitch: string) {
-    navigator.clipboard.writeText(pitch);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    copyText(pitch, "pitch");
   }
 
   return (
@@ -586,7 +614,7 @@ export default function Home() {
                     onClick={() => copyPitch(selected.pitch!)}
                     className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
                   >
-                    {copied ? "Copié !" : "Copier"}
+                    {copiedKey === "pitch" ? "Copié !" : "Copier"}
                   </button>
                 </div>
                 <p className="text-sm">{selected.pitch}</p>
@@ -654,6 +682,163 @@ export default function Home() {
                   </ul>
                 )}
               </div>
+            </div>
+
+            <div className="mb-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                  Messages prêts à copier
+                </h3>
+                {selected.messages && (
+                  <button
+                    onClick={generateMessages}
+                    disabled={msgLoading}
+                    className="text-xs font-medium text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400"
+                  >
+                    {msgLoading ? "Génération..." : "Régénérer"}
+                  </button>
+                )}
+              </div>
+
+              {!selected.messages ? (
+                <div className="text-sm text-zinc-500 dark:text-zinc-400">
+                  <p className="mb-3">
+                    Générez par IA une séquence complète : email avec objet et 2 relances, DM Instagram et LinkedIn
+                    avec relance, script d&apos;appel — personnalisés avec votre offre et les audits de ce prospect.
+                  </p>
+                  <button
+                    onClick={generateMessages}
+                    disabled={msgLoading}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {msgLoading ? "Génération en cours..." : "Générer les messages (IA)"}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    {(
+                      [
+                        ["email", "Email"],
+                        ["instagram", "Instagram"],
+                        ["linkedin", "LinkedIn"],
+                        ["phone", "Appel"],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setMsgChannel(value)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                          msgChannel === value
+                            ? "bg-blue-600 text-white"
+                            : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-3">
+                    {msgChannel === "email" &&
+                      (
+                        [
+                          ["Email — 1er contact", selected.messages.email.initial],
+                          ["Email — relance J+3", selected.messages.email.relance_j3],
+                          ["Email — relance J+7", selected.messages.email.relance_j7],
+                        ] as const
+                      ).map(([label, msg]) => (
+                        <div key={label} className="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-xs font-semibold text-zinc-500">{label}</span>
+                            <button
+                              onClick={() =>
+                                copyText(`Objet : ${msg.subject ?? ""}\n\n${msg.text}`, `email-${label}`)
+                              }
+                              className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                            >
+                              {copiedKey === `email-${label}` ? "Copié !" : "Copier"}
+                            </button>
+                          </div>
+                          {msg.subject && (
+                            <p className="mb-1 text-sm font-medium">Objet : {msg.subject}</p>
+                          )}
+                          <p className="whitespace-pre-wrap text-sm text-zinc-600 dark:text-zinc-300">{msg.text}</p>
+                        </div>
+                      ))}
+
+                    {msgChannel === "instagram" &&
+                      (
+                        [
+                          ["DM Instagram — 1er contact", selected.messages.instagram.initial],
+                          ["DM Instagram — relance J+3", selected.messages.instagram.relance_j3],
+                        ] as const
+                      ).map(([label, msg]) => (
+                        <div key={label} className="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-xs font-semibold text-zinc-500">{label}</span>
+                            <button
+                              onClick={() => copyText(msg.text, `ig-${label}`)}
+                              className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                            >
+                              {copiedKey === `ig-${label}` ? "Copié !" : "Copier"}
+                            </button>
+                          </div>
+                          <p className="whitespace-pre-wrap text-sm text-zinc-600 dark:text-zinc-300">{msg.text}</p>
+                        </div>
+                      ))}
+
+                    {msgChannel === "linkedin" &&
+                      (
+                        [
+                          ["Message LinkedIn — 1er contact", selected.messages.linkedin.initial],
+                          ["Message LinkedIn — relance J+3", selected.messages.linkedin.relance_j3],
+                        ] as const
+                      ).map(([label, msg]) => (
+                        <div key={label} className="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-xs font-semibold text-zinc-500">{label}</span>
+                            <button
+                              onClick={() => copyText(msg.text, `li-${label}`)}
+                              className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                            >
+                              {copiedKey === `li-${label}` ? "Copié !" : "Copier"}
+                            </button>
+                          </div>
+                          <p className="whitespace-pre-wrap text-sm text-zinc-600 dark:text-zinc-300">{msg.text}</p>
+                        </div>
+                      ))}
+
+                    {msgChannel === "phone" && (
+                      <div className="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
+                        <div className="mb-2 flex items-center justify-between">
+                          <span className="text-xs font-semibold text-zinc-500">Script d&apos;appel</span>
+                          <button
+                            onClick={() => copyText(selected.messages!.phone.initial.text, "phone")}
+                            className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                          >
+                            {copiedKey === "phone" ? "Copié !" : "Copier"}
+                          </button>
+                        </div>
+                        <p className="whitespace-pre-wrap text-sm text-zinc-600 dark:text-zinc-300">
+                          {selected.messages.phone.initial.text}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                  <p className="mt-3 text-xs text-zinc-400">
+                    Séquence générée le {new Date(selected.messages.generated_at).toLocaleDateString("fr-FR")} avec
+                    l&apos;offre : {selected.messages.offer_used || "non précisée"}
+                  </p>
+                </>
+              )}
+
+              {msgError && (
+                <p className="mt-3 rounded-md bg-red-100 px-3 py-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">
+                  {msgError}
+                </p>
+              )}
             </div>
 
             <div className="mb-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">

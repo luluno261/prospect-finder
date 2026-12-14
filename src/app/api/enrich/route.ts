@@ -69,6 +69,7 @@ export async function POST(request: Request) {
     ads_issues: contact.ads_audit.issues,
     ads_pixels: contact.ads_audit.pixels,
     social_deep: [],
+    messages: null,
   });
 
   const response: EnrichResponseBody = {

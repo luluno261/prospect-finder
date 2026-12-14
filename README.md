@@ -13,7 +13,8 @@ Application web de génération de prospects pour freelances et agences : recher
    Un score bas sur l'une des dimensions = une opportunité commerciale, signalée par 🎯.
 4. **Analyse approfondie des réseaux sociaux** (optionnelle, ≈5 crédits par page) — depuis la fiche d'un prospect, lancez l'analyse de sa page Instagram ou Facebook : abonnés, nombre de publications, fréquence estimée (publications/semaine), date du dernier post, niveau d'engagement (faible/moyen/élevé) et problèmes de gestion détectés. Résultat noté sur 100 et conservé dans la fiche.
 5. **Qualification IA** — un score de pertinence 0-100 et un message d'approche personnalisé sont générés via l'API Mistral, à partir de votre offre et des trois audits (site, réseaux sociaux, publicité).
-6. **Pipeline** — suivez chaque prospect (Nouveau / Contacté / Gagné / Perdu), triez par « sites à retravailler », filtrez et exportez en CSV.
+6. **Messages prêts à copier** — depuis la fiche d'un prospect, générez par IA une séquence complète : email avec objet + 2 relances (J+3, J+7), DM Instagram et LinkedIn avec relance, script d'appel (ouverture, questions de découverte, objections, rendez-vous). Chaque message est personnalisé avec l'offre et les audits du prospect, et copiable en un clic. L'envoi reste manuel (copier-coller) : simple, conforme RGPD et sans risque de blocage.
+7. **Pipeline** — suivez chaque prospect (Nouveau / Contacté / Gagné / Perdu), triez par « sites à retravailler », filtrez et exportez en CSV.
 
 ## Stack
 

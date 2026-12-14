@@ -17,6 +17,20 @@ export interface SocialDeepAudit {
   analyzed_at: string;
 }
 
+export interface ChannelMessage {
+  subject?: string;
+  text: string;
+}
+
+export interface ProspectMessages {
+  generated_at: string;
+  offer_used: string;
+  email: { initial: ChannelMessage; relance_j3: ChannelMessage; relance_j7: ChannelMessage };
+  instagram: { initial: ChannelMessage; relance_j3: ChannelMessage };
+  linkedin: { initial: ChannelMessage; relance_j3: ChannelMessage };
+  phone: { initial: ChannelMessage };
+}
+
 export type ProspectStatus = "nouveau" | "contacte" | "gagne" | "perdu";
 
 export interface SocialLinks {
@@ -50,6 +64,7 @@ export interface Prospect {
   ads_issues: string[];
   ads_pixels: string[];
   social_deep: SocialDeepAudit[];
+  messages: ProspectMessages | null;
   status: ProspectStatus;
   notes: string;
   created_at: string;
