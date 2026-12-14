@@ -146,7 +146,12 @@ export async function searchSites(query: string, limit: number): Promise<SearchS
     throw new Error(`Firecrawl search ${res.status}: ${text.slice(0, 300)}`);
   }
   const payload = await res.json();
-  const results: { url: string; title?: string; description?: string }[] = payload?.data ?? [];
+  const raw = payload?.data;
+  const results: { url: string; title?: string; description?: string }[] = Array.isArray(raw)
+    ? raw
+    : Array.isArray(raw?.web)
+      ? raw.web
+      : [];
   return results
     .map((r) => {
       let aggregator = false;

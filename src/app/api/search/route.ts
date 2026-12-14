@@ -32,11 +32,22 @@ function pickSites(part: Partition, limit: number): SearchSite[] {
   return [...part.direct.values(), ...part.aggregator.values()].slice(0, limit);
 }
 
-async function runQueries(queries: string[], perQueryLimit: number): Promise<SearchSite[]> {
+async function runQueries(
+  queries: string[],
+  perQueryLimit: number
+): Promise<{ sites: SearchSite[]; errors: string[] }> {
   const settled = await Promise.allSettled(
     queries.map((q) => searchSites(q, perQueryLimit))
   );
-  return settled.flatMap((outcome) => (outcome.status === "fulfilled" ? outcome.value : []));
+  const sites = settled.flatMap((outcome) =>
+    outcome.status === "fulfilled" ? outcome.value : []
+  );
+  const errors = settled.flatMap((outcome) =>
+    outcome.status === "rejected"
+      ? [outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason)]
+      : []
+  );
+  return { sites, errors };
 }
 
 export async function POST(request: Request) {
@@ -114,15 +125,20 @@ export async function POST(request: Request) {
   }
 
   const tried: string[] = [];
+  const apiErrors: string[] = [];
   try {
     const perQuery = Math.ceil(limit / Math.min(primaryQueries.length, 6)) + 2;
-    const part1 = partition(await runQueries(primaryQueries, perQuery));
+    const round1 = await runQueries(primaryQueries, perQuery);
     tried.push(...primaryQueries);
+    apiErrors.push(...round1.errors);
+    const part1 = partition(round1.sites);
     let sites = pickSites(part1, limit);
 
     if (sites.length < Math.min(limit, 3)) {
-      const part2 = partition(await runQueries(fallbackQueries, Math.ceil(limit / 2)));
+      const round2 = await runQueries(fallbackQueries, Math.ceil(limit / 2));
       tried.push(...fallbackQueries);
+      apiErrors.push(...round2.errors);
+      const part2 = partition(round2.sites);
       for (const [domain, site] of part2.direct) {
         if (!part1.direct.has(domain) && !part1.aggregator.has(domain)) part1.direct.set(domain, site);
       }
@@ -133,6 +149,13 @@ export async function POST(request: Request) {
     }
 
     if (sites.length === 0) {
+      if (apiErrors.length > 0) {
+        const unique = [...new Set(apiErrors)].slice(0, 3).join(" | ");
+        return NextResponse.json(
+          { error: `Recherche impossible: ${unique}` },
+          { status: 502 }
+        );
+      }
       return NextResponse.json({
         sites,
         queries: tried,
