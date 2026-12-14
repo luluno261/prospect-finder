@@ -1,3 +1,22 @@
+export type SocialNetwork = "instagram" | "facebook";
+
+export interface SocialDeepAudit {
+  network: SocialNetwork;
+  handle: string;
+  profile_url: string;
+  account_name: string;
+  followers: string;
+  posts_total: string;
+  posts_last_month: string;
+  posts_per_week: number | null;
+  last_post: string;
+  engagement: string;
+  engagement_notes: string;
+  issues: string[];
+  score: number | null;
+  analyzed_at: string;
+}
+
 export type ProspectStatus = "nouveau" | "contacte" | "gagne" | "perdu";
 
 export interface SocialLinks {
@@ -30,6 +49,7 @@ export interface Prospect {
   ads_score: number | null;
   ads_issues: string[];
   ads_pixels: string[];
+  social_deep: SocialDeepAudit[];
   status: ProspectStatus;
   notes: string;
   created_at: string;

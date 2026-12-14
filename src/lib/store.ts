@@ -1,7 +1,7 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
-import type { Prospect, ProspectStatus } from "./types";
+import type { Prospect, ProspectStatus, SocialDeepAudit } from "./types";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const DATA_FILE = path.join(DATA_DIR, "prospects.json");
@@ -57,6 +57,7 @@ export interface NewProspectInput {
   ads_score: number | null;
   ads_issues: string[];
   ads_pixels: string[];
+  social_deep: SocialDeepAudit[];
 }
 
 export async function addProspect(input: NewProspectInput): Promise<Prospect> {
@@ -77,7 +78,7 @@ export async function addProspect(input: NewProspectInput): Promise<Prospect> {
 
 export async function updateProspect(
   id: string,
-  patch: Partial<Pick<Prospect, "status" | "notes" | "score" | "pitch">>
+  patch: Partial<Pick<Prospect, "status" | "notes" | "score" | "pitch" | "social_deep">>
 ): Promise<Prospect | undefined> {
   const prospects = await readAll();
   const index = prospects.findIndex((p) => p.id === id);
@@ -102,6 +103,7 @@ function migrate(p: Prospect): Prospect {
     ads_score: p.ads_score ?? null,
     ads_issues: p.ads_issues ?? [],
     ads_pixels: p.ads_pixels ?? [],
+    social_deep: p.social_deep ?? [],
   };
 }
 

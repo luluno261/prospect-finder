@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { EnrichResponseBody, Prospect, ProspectStatus, SearchSite } from "@/lib/types";
+import type { EnrichResponseBody, Prospect, ProspectStatus, SearchSite, SocialNetwork } from "@/lib/types";
 import { STATUS_LABELS } from "@/lib/types";
 import { METIERS } from "@/lib/metiers";
 
@@ -44,6 +44,29 @@ export default function Home() {
   const [sortBy, setSortBy] = useState<"score" | "audit">("score");
   const [selected, setSelected] = useState<Prospect | null>(null);
   const [copied, setCopied] = useState(false);
+  const [deepLoading, setDeepLoading] = useState<SocialNetwork | null>(null);
+  const [deepError, setDeepError] = useState<string | null>(null);
+
+  async function analyzeSocial(network: SocialNetwork) {
+    if (!selected || deepLoading) return;
+    setDeepLoading(network);
+    setDeepError(null);
+    try {
+      const res = await fetch("/api/social-deep", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prospect_id: selected.id, network }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Analyse impossible");
+      setSelected(data.prospect);
+      setProspects((prev) => prev.map((p) => (p.id === data.prospect.id ? data.prospect : p)));
+    } catch (err) {
+      setDeepError(err instanceof Error ? err.message : "Erreur inconnue");
+    } finally {
+      setDeepLoading(null);
+    }
+  }
 
   useEffect(() => {
     fetch("/api/prospects")
@@ -631,6 +654,95 @@ export default function Home() {
                   </ul>
                 )}
               </div>
+            </div>
+
+            <div className="mb-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+              <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                Analyse approfondie des réseaux sociaux
+              </h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(["instagram", "facebook"] as const).map((network) => {
+                  const deep = selected.social_deep.find((d) => d.network === network);
+                  const hasProfile = Boolean(selected.socials[network]);
+                  return (
+                    <div key={network} className="rounded-lg border border-zinc-100 p-3 dark:border-zinc-800">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-sm font-medium capitalize">{network}</span>
+                        {deep?.score != null && (
+                          <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${auditStyle(deep.score)}`}>
+                            {deep.score}/100
+                          </span>
+                        )}
+                      </div>
+                      {deep ? (
+                        <dl className="space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
+                          {deep.account_name && <div className="font-medium text-sm">{deep.account_name}</div>}
+                          {deep.followers && (
+                            <div>
+                              <dt className="inline font-medium">Abonnés : </dt>
+                              <dd className="inline">{deep.followers}</dd>
+                            </div>
+                          )}
+                          {deep.posts_total && (
+                            <div>
+                              <dt className="inline font-medium">Publications : </dt>
+                              <dd className="inline">{deep.posts_total}</dd>
+                            </div>
+                          )}
+                          <div>
+                            <dt className="inline font-medium">Fréquence : </dt>
+                            <dd className="inline">
+                              {deep.posts_per_week !== null
+                                ? `${deep.posts_per_week} publication(s) / semaine`
+                                : deep.posts_last_month || "Non estimée"}
+                            </dd>
+                          </div>
+                          {deep.last_post && (
+                            <div>
+                              <dt className="inline font-medium">Dernier post : </dt>
+                              <dd className="inline">{deep.last_post}</dd>
+                            </div>
+                          )}
+                          <div>
+                            <dt className="inline font-medium">Engagement : </dt>
+                            <dd className="inline capitalize">{deep.engagement || "non évalué"}</dd>
+                          </div>
+                          {deep.engagement_notes && <div className="italic">{deep.engagement_notes}</div>}
+                          {deep.issues.length > 0 && (
+                            <ul className="list-inside list-disc text-red-600 dark:text-red-400">
+                              {deep.issues.map((issue) => (
+                                <li key={issue}>{issue}</li>
+                              ))}
+                            </ul>
+                          )}
+                          <button
+                            onClick={() => analyzeSocial(network)}
+                            disabled={deepLoading !== null}
+                            className="mt-1 text-xs font-medium text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400"
+                          >
+                            {deepLoading === network ? "Analyse en cours..." : "Relancer l'analyse"}
+                          </button>
+                        </dl>
+                      ) : hasProfile ? (
+                        <button
+                          onClick={() => analyzeSocial(network)}
+                          disabled={deepLoading !== null}
+                          className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                        >
+                          {deepLoading === network ? "Analyse en cours..." : `Analyser la page (≈5 crédits)`}
+                        </button>
+                      ) : (
+                        <p className="text-xs text-zinc-400">Aucun profil {network} détecté</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {deepError && (
+                <p className="mt-3 rounded-md bg-red-100 px-3 py-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">
+                  {deepError}
+                </p>
+              )}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">

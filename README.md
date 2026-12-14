@@ -11,8 +11,9 @@ Application web de génération de prospects pour freelances et agences : recher
    - **Réseaux sociaux** (sur 100) : profils Instagram/Facebook/LinkedIn détectés, contenu social intégré au site — l'angle du community manager.
    - **Publicité** (sur 100) : pixels de tracking détectés dans le code (Meta Pixel, Google Analytics/GTM/Ads, TikTok, LinkedIn Insight, Bing UET) — l'angle du traffic manager. Aucun pixel = aucune campagne active probable.
    Un score bas sur l'une des dimensions = une opportunité commerciale, signalée par 🎯.
-4. **Qualification IA** — un score de pertinence 0-100 et un message d'approche personnalisé sont générés via l'API Mistral, à partir de votre offre et des trois audits (site, réseaux sociaux, publicité).
-5. **Pipeline** — suivez chaque prospect (Nouveau / Contacté / Gagné / Perdu), triez par « sites à retravailler », filtrez et exportez en CSV.
+4. **Analyse approfondie des réseaux sociaux** (optionnelle, ≈5 crédits par page) — depuis la fiche d'un prospect, lancez l'analyse de sa page Instagram ou Facebook : abonnés, nombre de publications, fréquence estimée (publications/semaine), date du dernier post, niveau d'engagement (faible/moyen/élevé) et problèmes de gestion détectés. Résultat noté sur 100 et conservé dans la fiche.
+5. **Qualification IA** — un score de pertinence 0-100 et un message d'approche personnalisé sont générés via l'API Mistral, à partir de votre offre et des trois audits (site, réseaux sociaux, publicité).
+6. **Pipeline** — suivez chaque prospect (Nouveau / Contacté / Gagné / Perdu), triez par « sites à retravailler », filtrez et exportez en CSV.
 
 ## Stack
 
